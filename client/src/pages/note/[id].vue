@@ -33,7 +33,7 @@
         </div>
 
         <div class="note-topbar-actions">
-          <template v-if="!isEditing">
+          <template v-if="!isEditing && canWrite">
             <v-menu :close-on-content-click="false">
               <template #activator="{ props: tagMenuProps }">
                 <v-btn variant="text" prepend-icon="mdi-tag-outline" v-bind="tagMenuProps">
@@ -93,7 +93,7 @@
           :disabled="tocItems.length === 0"
           @click="showMobileToc = true"
         />
-        <v-menu :close-on-content-click="false">
+        <v-menu v-if="canWrite" :close-on-content-click="false">
           <template #activator="{ props: tagMenuProps }">
             <v-btn icon="mdi-tag-outline" variant="text" v-bind="tagMenuProps" />
           </template>
@@ -116,19 +116,21 @@
           </v-list>
         </v-menu>
         <v-btn
+          v-if="canWrite"
           :icon="noteIsBookmarked ? 'mdi-bookmark' : 'mdi-bookmark-outline'"
           variant="text"
           :color="noteIsBookmarked ? 'primary' : undefined"
           @click="showBookmarkDialog = true"
         />
         <v-btn
+          v-if="canWrite"
           icon="mdi-pencil"
           variant="text"
           color="primary"
           @click="enterEditMode"
           :disabled="saving"
         />
-        <v-menu>
+        <v-menu v-if="canWrite">
           <template #activator="{ props }">
             <v-btn icon="mdi-dots-horizontal" variant="text" v-bind="props" />
           </template>
@@ -174,7 +176,7 @@
                   v-for="tag in noteTags"
                   :key="tag.id"
                   size="small"
-                  closable
+                  :closable="canWrite"
                   @click:close="removeTag(tag.id)"
                 >
                   {{ tag.name }}
@@ -232,6 +234,18 @@
       </v-navigation-drawer>
     </div>
 
+    <v-dialog v-model="showDiscardDialog" max-width="400">
+      <v-card>
+        <v-card-title class="text-h6">放弃未保存的修改？</v-card-title>
+        <v-card-text>当前修改尚未保存，确定放弃吗？</v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn @click="showDiscardDialog = false">继续编辑</v-btn>
+          <v-btn color="error" variant="flat" @click="confirmDiscardEdit">放弃修改</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <v-dialog v-model="showDeleteDialog" max-width="400">
       <v-card>
         <v-card-title class="text-h6">
@@ -277,7 +291,7 @@ import MarkdownIt from 'markdown-it'
 import Viewer from 'viewerjs'
 import 'viewerjs/dist/viewer.css'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import NoteMarkdownEditor from '../../components/note/NoteMarkdownEditor.vue'
 import AddBookmarkDialog from '../../components/compose/AddBookmarkDialog.vue'
 import { useMainStore } from '../../store/mainStore'
@@ -288,6 +302,7 @@ import { sanitizeSafeUrl } from '../../utils/url'
 const router = useRouter()
 const route = useRoute()
 const mainStore = useMainStore()
+const canWrite = computed(() => mainStore.canWriteWorkspace)
 
 interface Note {
   id: string
@@ -322,6 +337,7 @@ const isEditing = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
 const showDeleteDialog = ref(false)
+const showDiscardDialog = ref(false)
 const showSaveSuccess = ref(false)
 const showSaveError = ref(false)
 const saveErrorMessage = ref('')
@@ -779,7 +795,7 @@ const fetchNote = async () => {
       title: result.title,
       content: result.content
     }
-    isEditing.value = isEditRoute.value
+    isEditing.value = isEditRoute.value && canWrite.value
     loadAllTags()
     loadNoteTags()
     trpc.bookmark.isBookmarked.query({ type: 'note', ref_id: noteId.value }).then(r => {
@@ -794,7 +810,7 @@ const fetchNote = async () => {
 }
 
 const enterEditMode = () => {
-  if (!note.value) return
+  if (!note.value || !canWrite.value) return
 
   editForm.value = {
     title: note.value.title,
@@ -804,15 +820,24 @@ const enterEditMode = () => {
   syncEditModeToRoute(true)
 }
 
-const cancelEdit = () => {
+const confirmDiscardEdit = () => {
   if (!note.value) return
-
+  showDiscardDialog.value = false
   editForm.value = {
     title: note.value.title,
     content: note.value.content
   }
   isEditing.value = false
   syncEditModeToRoute(false)
+}
+
+const cancelEdit = () => {
+  if (!note.value) return
+  if (hasChanges.value) {
+    showDiscardDialog.value = true
+    return
+  }
+  confirmDiscardEdit()
 }
 
 const saveNote = async (options?: { keepEditing?: boolean }) => {
@@ -916,7 +941,7 @@ watch(
   (mode) => {
     if (!note.value) return
 
-    if (mode === 'edit') {
+    if (mode === 'edit' && canWrite.value) {
       editForm.value = {
         title: note.value.title,
         content: note.value.content
@@ -963,13 +988,26 @@ watch(
   { flush: 'post' }
 )
 
+const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+  if (!isEditing.value || !hasChanges.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onBeforeRouteLeave(() => {
+  if (deleting.value || !isEditing.value || !hasChanges.value) return true
+  return window.confirm('当前笔记有未保存的修改，确定离开吗？')
+})
+
 onMounted(() => {
+  window.addEventListener('beforeunload', handleBeforeUnload)
   if (mainStore.authenticated) {
     fetchNote()
   }
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', handleBeforeUnload)
   disconnectHeadingObserver()
   destroyImageViewer()
 })

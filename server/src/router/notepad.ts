@@ -5,9 +5,16 @@ import z from 'zod';
 export default router({
     getNotes: needWorkspace.input(z.object({
         page: z.number().int().min(0),
-        tag_id: z.number().int().positive().nullable().optional()
+        tag_id: z.number().int().positive().nullable().optional(),
+        search: z.string().optional()
     })).query(async ({ input, ctx }) => {
-        return await noteData.getNotes(ctx.user_id!, ctx.group_id, input.page, input.tag_id ?? null);
+        return await noteData.getNotes(
+            ctx.user_id!,
+            ctx.group_id,
+            input.page,
+            input.tag_id ?? null,
+            input.search || ''
+        );
     }),
 
     getNoteById: needWorkspace.input(z.object({

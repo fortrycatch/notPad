@@ -119,7 +119,13 @@ export interface Image extends RowDataPacket {
 }
 
 export const noteData = {
-  getNotes: async (userId: string, groupId: string | null, offset: number, tagId: number | null = null): Promise<NoteListItem[]> => {
+  getNotes: async (
+    userId: string,
+    groupId: string | null,
+    offset: number,
+    tagId: number | null = null,
+    search: string = ''
+  ): Promise<NoteListItem[]> => {
     const ow = ownerWhere(userId, groupId)
     const params: (string | number)[] = [...ow.params]
     let query: string
@@ -127,11 +133,22 @@ export const noteData = {
     if (tagId) {
       query = `SELECT n.id, n.title, LEFT(n.content,100) AS content, n.created_at, n.updated_at FROM notes n INNER JOIN note_tag_map m ON n.id = m.note_id WHERE n.${ow.sql} AND m.tag_id = ?`
       params.push(tagId)
+      if (search.trim() !== '') {
+        query += ' AND (n.title LIKE ? OR n.content LIKE ?)'
+        const kw = `%${search.trim()}%`
+        params.push(kw, kw)
+      }
+      query += ' ORDER BY n.updated_at DESC LIMIT 30 OFFSET ?'
     } else {
       query = `SELECT id, title, LEFT(content,100) AS content, created_at, updated_at FROM notes WHERE ${ow.sql}`
+      if (search.trim() !== '') {
+        query += ' AND (title LIKE ? OR content LIKE ?)'
+        const kw = `%${search.trim()}%`
+        params.push(kw, kw)
+      }
+      query += ' ORDER BY updated_at DESC LIMIT 30 OFFSET ?'
     }
 
-    query += ' ORDER BY updated_at DESC LIMIT 30 OFFSET ?'
     params.push(offset * 30)
 
     const [rows] = await pool.execute<NoteListItem[]>(query, params)

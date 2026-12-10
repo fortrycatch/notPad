@@ -64,6 +64,18 @@
       @save="createNote"
     />
 
+    <v-dialog v-model="showLeaveDialog" max-width="400">
+      <v-card>
+        <v-card-title class="text-h6">放弃未保存的内容？</v-card-title>
+        <v-card-text>当前笔记尚未保存，离开后已输入的内容将会丢失。</v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn @click="showLeaveDialog = false">继续编辑</v-btn>
+          <v-btn color="error" variant="flat" @click="confirmLeave">放弃并离开</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <v-snackbar v-model="showSaveError" color="error" timeout="3000" location="top">
       <v-icon start>mdi-alert-circle</v-icon>
       {{ saveErrorMessage }}
@@ -72,8 +84,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import NoteMarkdownEditor from '../../components/note/NoteMarkdownEditor.vue'
 import { useMainStore } from '../../store/mainStore'
 import { trpc } from '../../trpc'
@@ -99,6 +111,8 @@ const form = ref({
   content: ''
 })
 const saving = ref(false)
+const savedSuccessfully = ref(false)
+const showLeaveDialog = ref(false)
 const showSaveError = ref(false)
 const saveErrorMessage = ref('')
 const allTags = ref<TagItem[]>([])
@@ -106,6 +120,11 @@ const selectedTagIds = ref<number[]>([])
 
 const canSave = computed(() => {
   return form.value.title.trim() !== ''
+})
+
+const hasUnsavedContent = computed(() => {
+  if (savedSuccessfully.value) return false
+  return form.value.title.trim() !== '' || form.value.content.trim() !== ''
 })
 
 const selectedTagNames = computed(() =>
@@ -143,6 +162,7 @@ const createNote = async () => {
       )
     }
 
+    savedSuccessfully.value = true
     mainStore.triggerRefresh()
     router.replace(`/note/${created.id}`)
   } catch (err: any) {
@@ -154,17 +174,47 @@ const createNote = async () => {
   }
 }
 
+const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+  if (!hasUnsavedContent.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onBeforeRouteLeave(() => {
+  if (!hasUnsavedContent.value) return true
+  return window.confirm('当前笔记尚未保存，确定离开吗？')
+})
+
 onMounted(async () => {
+  window.addEventListener('beforeunload', handleBeforeUnload)
   allTags.value = await trpc.notepad.listTags.query() as TagItem[]
 })
 
-const goBack = () => {
+onUnmounted(() => {
+  window.removeEventListener('beforeunload', handleBeforeUnload)
+})
+
+const navigateBack = () => {
   if (window.history.length > 1) {
     router.back()
     return
   }
 
   router.push('/notes')
+}
+
+const confirmLeave = () => {
+  savedSuccessfully.value = true
+  showLeaveDialog.value = false
+  navigateBack()
+}
+
+const goBack = () => {
+  if (hasUnsavedContent.value) {
+    showLeaveDialog.value = true
+    return
+  }
+  navigateBack()
 }
 </script>
 

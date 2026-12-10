@@ -578,14 +578,7 @@ const sortOptions = [
   { title: '按名称', value: 'name' }
 ]
 
-const filteredNotes = computed(() => {
-  const keyword = noteSearch.value.trim().toLowerCase()
-  if (!keyword) return notes.value
-
-  return notes.value.filter((note) => {
-    return `${note.title} ${note.content}`.toLowerCase().includes(keyword)
-  })
-})
+const filteredNotes = computed(() => notes.value)
 
 const imageEmptyHint = computed(() => {
   if (imageSearch.value.trim() || imageActiveTagId.value !== null) {
@@ -794,7 +787,8 @@ const loadNotes = async (reset: boolean) => {
   try {
     const result = await trpc.notepad.getNotes.query({
       page,
-      tag_id: noteActiveTagId.value
+      tag_id: noteActiveTagId.value,
+      search: noteSearch.value.trim()
     }) as NoteItem[]
 
     if (reset) {
@@ -1039,6 +1033,7 @@ const uploadDriveFileAndSelect = async () => {
 
 let imageSearchTimer: number | null = null
 let fileSearchTimer: number | null = null
+let noteSearchTimer: number | null = null
 let bookmarkSearchTimer: number | null = null
 
 watch(
@@ -1138,6 +1133,19 @@ watch(fileSearch, () => {
   }, 300)
 })
 
+watch(noteSearch, () => {
+  if (suspendNoteReload.value) return
+  if (noteSearchTimer) {
+    window.clearTimeout(noteSearchTimer)
+  }
+
+  noteSearchTimer = window.setTimeout(() => {
+    if (props.modelValue && activeTab.value === 'note') {
+      void loadNotes(true)
+    }
+  }, 300)
+})
+
 watch(bookmarkSearch, () => {
   if (suspendBookmarkReload.value) return
   if (bookmarkSearchTimer) {
@@ -1157,6 +1165,9 @@ onBeforeUnmount(() => {
   }
   if (fileSearchTimer) {
     window.clearTimeout(fileSearchTimer)
+  }
+  if (noteSearchTimer) {
+    window.clearTimeout(noteSearchTimer)
   }
   if (bookmarkSearchTimer) {
     window.clearTimeout(bookmarkSearchTimer)

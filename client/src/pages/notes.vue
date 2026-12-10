@@ -10,11 +10,27 @@
         </div>
       </div>
       <div class="toolbar-actions desktop-toolbar">
-        <v-btn icon="mdi-flash" variant="tonal" @click="showQuickCreate = true" />
-        <v-btn variant="tonal" prepend-icon="mdi-tag-multiple" @click="showTagManager = true">
+        <div class="search-wrap">
+          <v-text-field
+            v-model="search"
+            placeholder="搜索笔记标题或内容"
+            prepend-inner-icon="mdi-magnify"
+            density="comfortable"
+            variant="filled"
+            :loading="loading"
+            hide-details
+            single-line
+            rounded="lg"
+            color="primary"
+            bg-color="surface-variant"
+            class="search-field"
+          />
+        </div>
+        <v-btn v-if="canWrite" icon="mdi-flash" variant="tonal" title="速记" @click="showQuickCreate = true" />
+        <v-btn v-if="canWrite" variant="tonal" prepend-icon="mdi-tag-multiple" @click="showTagManager = true">
           标签管理
         </v-btn>
-        <v-btn color="primary" prepend-icon="mdi-plus" @click="createNote">
+        <v-btn v-if="canWrite" color="primary" prepend-icon="mdi-plus" @click="createNote">
           新建笔记
         </v-btn>
       </div>
@@ -66,7 +82,7 @@
               {{ formatDate(note.updated_at) }}
             </div>
           </div>
-          <v-menu>
+          <v-menu v-if="canWrite">
             <template #activator="{ props }">
               <v-btn
                 icon="mdi-dots-vertical"
@@ -122,8 +138,10 @@
       <v-icon size="64" color="primary" class="mb-4">
         mdi-note-text-outline
       </v-icon>
-      <h3 class="text-h6 mb-2">还没有笔记</h3>
-      <p class="empty-description">点击右上角按钮创建你的第一篇笔记</p>
+      <h3 class="text-h6 mb-2">{{ search.trim() ? '没有匹配的笔记' : '还没有笔记' }}</h3>
+      <p class="empty-description">
+        {{ search.trim() ? '试试更换搜索关键词或清除标签筛选' : '点击右上角按钮创建你的第一篇笔记' }}
+      </p>
     </div>
 
     <div v-if="loadingMore" class="pagination">
@@ -135,16 +153,44 @@
   </div>
 
   <div class="mobile-toolbar">
-    <v-btn variant="text" prepend-icon="mdi-flash" @click="showQuickCreate = true">
+    <v-btn variant="text" prepend-icon="mdi-magnify" @click="showSearchDialog = true">
+      搜索
+    </v-btn>
+    <v-btn v-if="canWrite" variant="text" prepend-icon="mdi-flash" @click="showQuickCreate = true">
       速记
     </v-btn>
-    <v-btn variant="text" prepend-icon="mdi-tag-multiple" @click="showTagManager = true">
+    <v-btn v-if="canWrite" variant="text" prepend-icon="mdi-tag-multiple" @click="showTagManager = true">
       标签
     </v-btn>
-    <v-btn color="primary" prepend-icon="mdi-plus" @click="createNote">
-      新建笔记
+    <v-btn v-if="canWrite" color="primary" prepend-icon="mdi-plus" @click="createNote">
+      新建
     </v-btn>
   </div>
+
+  <v-dialog v-model="showSearchDialog" max-width="480">
+    <v-card>
+      <v-card-title class="dialog-title">搜索笔记</v-card-title>
+      <v-card-text>
+        <v-text-field
+          v-model="search"
+          placeholder="搜索笔记标题或内容"
+          prepend-inner-icon="mdi-magnify"
+          density="comfortable"
+          variant="filled"
+          hide-details
+          autofocus
+          rounded="lg"
+          color="primary"
+          bg-color="surface-variant"
+        />
+      </v-card-text>
+      <v-card-actions>
+        <v-spacer />
+        <v-btn variant="text" @click="search = ''">清空</v-btn>
+        <v-btn color="primary" @click="showSearchDialog = false">完成</v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
 
   <v-dialog v-model="showQuickCreate" max-width="480">
     <v-card class="quick-create-card">
@@ -285,9 +331,13 @@ interface TagItem {
 
 const store = noteStore()
 const mainStore = useMainStore()
+const canWrite = computed(() => mainStore.canWriteWorkspace)
 const router = useRouter()
 const route = useRoute()
 const page = ref(0)
+const search = ref('')
+const showSearchDialog = ref(false)
+let fetchSeq = 0
 const containerRef = ref<HTMLElement | null>(null)
 const loading = ref(false)
 const loadingMore = ref(false)
@@ -347,7 +397,8 @@ const loadNoteTagsBatch = async (notes: Note[]) => {
 }
 
 const fetchNotes = async (isLoadMore = false) => {
-  if (loading.value || loadingMore.value) return
+  if (isLoadMore && (loading.value || loadingMore.value)) return
+  const seq = ++fetchSeq
 
   try {
     if (isLoadMore) {
@@ -356,12 +407,16 @@ const fetchNotes = async (isLoadMore = false) => {
       loading.value = true
     }
 
+    const currentPage = page.value
     const result = await trpc.notepad.getNotes.query({
-      page: page.value,
-      tag_id: activeTagId.value
+      page: currentPage,
+      tag_id: activeTagId.value,
+      search: search.value.trim()
     }) as Note[]
 
-    if (page.value === 0) {
+    if (seq !== fetchSeq) return
+
+    if (currentPage === 0) {
       store.notes = result as any
       noteTagsMap.value = {}
     } else if (result.length > 0) {
@@ -372,17 +427,22 @@ const fetchNotes = async (isLoadMore = false) => {
       await loadNoteTagsBatch(result)
     }
 
+    if (seq !== fetchSeq) return
+
     hasMore.value = result.length >= PAGE_SIZE
 
     if (result.length > 0) {
       page.value++
     }
   } catch (error) {
+    if (seq !== fetchSeq) return
     console.error('获取笔记列表失败:', error)
     hasMore.value = false
   } finally {
-    loading.value = false
-    loadingMore.value = false
+    if (seq === fetchSeq) {
+      loading.value = false
+      loadingMore.value = false
+    }
   }
 }
 
@@ -537,6 +597,14 @@ const formatDate = (dateString: string | Date) => {
 
 let skipActiveTagWatch = false
 let lastWorkspaceId = mainStore.activeGroupId
+let searchTimer: number | null = null
+
+watch(search, () => {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = window.setTimeout(() => {
+    void refreshNotes()
+  }, 350)
+})
 
 watch(activeTagId, () => {
   if (skipActiveTagWatch) {
@@ -577,6 +645,9 @@ onUnmounted(() => {
   window.removeEventListener('scroll', handleScroll)
   if (scrollTimer) {
     clearTimeout(scrollTimer)
+  }
+  if (searchTimer) {
+    clearTimeout(searchTimer)
   }
 })
 </script>
@@ -627,9 +698,20 @@ onUnmounted(() => {
 .toolbar-actions {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   flex: 1;
+  min-width: 0;
   justify-content: flex-end;
+}
+
+.search-wrap {
+  flex: 1 1 260px;
+  min-width: 200px;
+  max-width: 440px;
+}
+
+.search-field {
+  width: 100%;
 }
 
 .notes-grid {

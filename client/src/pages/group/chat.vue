@@ -21,8 +21,11 @@ function avatarThumb(url: string | undefined) {
 
 const mainStore = useMainStore();
 const router = useRouter();
+const PAGE_SIZE = 50;
 const messages = ref<ChatMsg[]>([]);
 const loading = ref(true);
+const loadingHistory = ref(false);
+const hasMoreHistory = ref(false);
 const sending = ref(false);
 const draft = ref('');
 const snackError = ref(false);
@@ -32,6 +35,7 @@ let es: EventSource | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempt = 0;
 let connectSeq = 0;
+let hasConnectedOnce = false;
 let unmounted = false;
 
 const groupId = computed(() => mainStore.activeGroupId);
@@ -63,18 +67,75 @@ async function load() {
   const gid = groupId.value;
   if (!gid) {
     messages.value = [];
+    hasMoreHistory.value = false;
     return;
   }
   loading.value = true;
   try {
-    messages.value = await server.groupChat.list.query({ groupId: gid, limit: 80 });
+    const rows = await server.groupChat.list.query({ groupId: gid, limit: PAGE_SIZE });
+    if (groupId.value !== gid) return;
+    messages.value = rows;
+    hasMoreHistory.value = rows.length >= PAGE_SIZE;
     await scrollBottom();
   } catch (err: any) {
+    if (groupId.value !== gid) return;
     snackErrorText.value = err?.message || '加载聊天记录失败';
     snackError.value = true;
   } finally {
-    loading.value = false;
+    if (groupId.value === gid) loading.value = false;
   }
+}
+
+async function loadEarlier() {
+  const gid = groupId.value;
+  const oldest = messages.value[0];
+  if (!gid || !oldest || loadingHistory.value || !hasMoreHistory.value) return;
+
+  const el = listEl.value;
+  const prevScrollHeight = el?.scrollHeight ?? 0;
+  const prevScrollTop = el?.scrollTop ?? 0;
+
+  loadingHistory.value = true;
+  try {
+    const older = await server.groupChat.list.query({
+      groupId: gid,
+      beforeId: oldest.id,
+      limit: PAGE_SIZE,
+    });
+    if (groupId.value !== gid) return;
+    const existingIds = new Set(messages.value.map(m => m.id));
+    const uniqueOlder = older.filter(m => !existingIds.has(m.id));
+    if (uniqueOlder.length > 0) {
+      messages.value = [...uniqueOlder, ...messages.value];
+      await nextTick();
+      if (el && groupId.value === gid) {
+        el.scrollTop = prevScrollTop + (el.scrollHeight - prevScrollHeight);
+      }
+    }
+    hasMoreHistory.value = older.length >= PAGE_SIZE;
+  } catch (err: any) {
+    if (groupId.value !== gid) return;
+    snackErrorText.value = err?.message || '加载更早消息失败';
+    snackError.value = true;
+  } finally {
+    loadingHistory.value = false;
+  }
+}
+
+async function backfillLatest(gid: string) {
+  try {
+    const latest = await server.groupChat.list.query({ groupId: gid, limit: PAGE_SIZE });
+    if (groupId.value !== gid) return;
+    const existingIds = new Set(messages.value.map(m => m.id));
+    const added = latest.filter(m => !existingIds.has(m.id));
+    if (added.length > 0) {
+      const merged = [...messages.value, ...added].sort((a, b) =>
+        (Date.parse(a.created_at) - Date.parse(b.created_at)) || a.id.localeCompare(b.id)
+      );
+      messages.value = merged;
+      void scrollBottom();
+    }
+  } catch { /* ignore backfill failure */ }
 }
 
 function closeEs() {
@@ -111,7 +172,12 @@ async function connectEs() {
     const source = new EventSource(buildStreamUrl(ticket));
     es = source;
     source.onopen = () => {
+      const isReconnect = hasConnectedOnce;
+      hasConnectedOnce = true;
       reconnectAttempt = 0;
+      if (isReconnect) {
+        void backfillLatest(gid);
+      }
     };
     source.onmessage = (ev) => {
       try {
@@ -149,7 +215,7 @@ async function send() {
   try {
     const msg = await server.groupChat.send.mutate({ groupId: gid, content: t });
     draft.value = '';
-    mergeIncoming(msg);
+    if (groupId.value === gid) mergeIncoming(msg);
   } catch (err: any) {
     snackErrorText.value = err?.message || '发送消息失败';
     snackError.value = true;
@@ -160,9 +226,11 @@ async function send() {
 
 watch(groupId, (gid) => {
   reconnectAttempt = 0;
+  hasConnectedOnce = false;
   if (!gid) {
     closeEs();
     messages.value = [];
+    hasMoreHistory.value = false;
     router.replace('/group');
     return;
   }
@@ -196,6 +264,17 @@ onUnmounted(() => {
     <div ref="listEl" class="messages">
       <div v-if="loading" class="messages-loading text-medium-emphasis">加载中…</div>
       <div v-else class="messages-stack">
+        <div v-if="hasMoreHistory" class="d-flex justify-center py-2">
+          <v-btn
+            variant="text"
+            size="small"
+            prepend-icon="mdi-history"
+            :loading="loadingHistory"
+            @click="loadEarlier"
+          >
+            加载更早消息
+          </v-btn>
+        </div>
         <div v-if="messages.length === 0" class="empty-hint text-medium-emphasis">
           暂无消息，说点什么吧
         </div>

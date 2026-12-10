@@ -89,8 +89,16 @@
                 <v-btn color="secondary" variant="tonal" size="small" :loading="generatingLink" @click="generateLink">生成邀请链接</v-btn>
               </div>
               <v-alert v-if="inviteLink" type="success" variant="tonal" class="mt-3" density="compact" closable>
-                <div class="text-caption">邀请码（发送给对方）:</div>
-                <code class="text-body-2 user-select-all">{{ inviteLink }}</code>
+                <div class="text-caption mb-1">邀请链接（点击复制发送给对方）:</div>
+                <div class="text-body-2 text-truncate mb-2" style="font-family: monospace">{{ joinUrl(inviteLink) }}</div>
+                <div class="d-flex ga-2 flex-wrap">
+                  <v-btn size="x-small" color="success" variant="flat" prepend-icon="mdi-link-variant" @click="copyInvite(joinUrl(inviteLink), '邀请链接')">
+                    复制链接
+                  </v-btn>
+                  <v-btn size="x-small" variant="tonal" prepend-icon="mdi-content-copy" @click="copyInvite(inviteLink, '邀请码')">
+                    复制邀请码
+                  </v-btn>
+                </div>
               </v-alert>
             </v-card-text>
           </v-card>
@@ -123,14 +131,26 @@
                     </span>
                   </v-list-item-subtitle>
                   <template #append>
-                    <v-btn
-                      v-if="!c.used_at"
-                      icon="mdi-delete-outline"
-                      variant="text"
-                      size="small"
-                      color="error"
-                      @click="revokeCode(c.id)"
-                    />
+                    <div class="d-flex align-center">
+                      <v-btn
+                        v-if="!c.used_at && !(c.expires_at && new Date(c.expires_at) < new Date())"
+                        icon="mdi-link-variant"
+                        variant="text"
+                        size="small"
+                        color="primary"
+                        title="复制邀请链接"
+                        @click="copyInvite(joinUrl(c.invite_code), '邀请链接')"
+                      />
+                      <v-btn
+                        v-if="!c.used_at"
+                        icon="mdi-delete-outline"
+                        variant="text"
+                        size="small"
+                        color="error"
+                        title="撤销邀请码"
+                        @click="revokeCode(c.id)"
+                      />
+                    </div>
                   </template>
                 </v-list-item>
               </template>
@@ -145,8 +165,29 @@
               <v-card-title class="text-error">危险区域</v-card-title>
             </v-card-item>
             <v-divider />
-            <v-card-text>
+            <v-card-text class="d-flex ga-3 flex-wrap">
+              <v-btn
+                v-if="transferCandidates.length > 0"
+                color="warning"
+                variant="tonal"
+                prepend-icon="mdi-account-switch"
+                @click="openTransferDialog"
+              >
+                转移所有权
+              </v-btn>
               <v-btn color="error" variant="flat" :loading="deleting" @click="deleteDialog = true">删除群组</v-btn>
+            </v-card-text>
+          </v-card>
+
+          <v-card v-else variant="elevated" elevation="1" class="mt-4">
+            <v-card-item>
+              <v-card-title>成员操作</v-card-title>
+            </v-card-item>
+            <v-divider />
+            <v-card-text>
+              <v-btn color="error" variant="tonal" prepend-icon="mdi-exit-to-app" @click="leaveDialog = true">
+                退出群组
+              </v-btn>
             </v-card-text>
           </v-card>
         </v-col>
@@ -195,7 +236,8 @@
                         variant="text"
                         size="small"
                         color="error"
-                        @click="removeMember(m.user_id)"
+                        title="移出成员"
+                        @click="askRemoveMember(m)"
                       />
                     </div>
                   </template>
@@ -206,6 +248,78 @@
         </v-col>
       </v-row>
     </template>
+
+    <v-dialog v-model="removeMemberDialog" max-width="400" scrim-opacity="0.32">
+      <v-card>
+        <v-card-item>
+          <v-card-title class="text-error">确认移出成员？</v-card-title>
+          <v-card-subtitle class="text-wrap">
+            确定要将「{{ removingMemberTarget?.user_name || removingMemberTarget?.user_id }}」移出群组吗？
+          </v-card-subtitle>
+        </v-card-item>
+        <v-divider />
+        <v-card-actions class="px-4 py-3">
+          <v-spacer />
+          <v-btn variant="text" :disabled="removingMember" @click="removeMemberDialog = false">取消</v-btn>
+          <v-btn color="error" variant="flat" :loading="removingMember" @click="confirmRemoveMember">移出</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="leaveDialog" max-width="400" scrim-opacity="0.32">
+      <v-card>
+        <v-card-item>
+          <v-card-title class="text-error">确认退出群组？</v-card-title>
+          <v-card-subtitle class="text-wrap">
+            退出「{{ group?.name }}」后将无法访问该群组的数据与群聊，需重新受邀才能加入。
+          </v-card-subtitle>
+        </v-card-item>
+        <v-divider />
+        <v-card-actions class="px-4 py-3">
+          <v-spacer />
+          <v-btn variant="text" :disabled="leaving" @click="leaveDialog = false">取消</v-btn>
+          <v-btn color="error" variant="flat" :loading="leaving" @click="confirmLeave">退出</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="transferDialog" max-width="440" scrim-opacity="0.32">
+      <v-card>
+        <v-card-item>
+          <v-card-title>转移群组所有权</v-card-title>
+          <v-card-subtitle class="text-wrap">
+            转移后对方将成为新所有者，你的角色将变为管理员。
+          </v-card-subtitle>
+        </v-card-item>
+        <v-divider />
+        <v-card-text>
+          <v-select
+            v-model="transferTargetUserId"
+            :items="transferCandidates"
+            item-title="label"
+            item-value="userId"
+            label="选择新所有者"
+            variant="outlined"
+            density="comfortable"
+            hide-details
+          />
+        </v-card-text>
+        <v-divider />
+        <v-card-actions class="px-4 py-3">
+          <v-spacer />
+          <v-btn variant="text" :disabled="transferring" @click="transferDialog = false">取消</v-btn>
+          <v-btn
+            color="warning"
+            variant="flat"
+            :loading="transferring"
+            :disabled="!transferTargetUserId"
+            @click="confirmTransferOwnership"
+          >
+            确认转移
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
 
     <v-dialog v-model="deleteDialog" max-width="400" scrim-opacity="0.32">
       <v-card>
@@ -238,6 +352,7 @@ import { useMainStore } from '../../store/mainStore';
 import ImagePickerDialog from '../../components/compose/ImagePickerDialog.vue';
 import UsageStatsCard from '../../components/compose/UsageStatsCard.vue';
 import { withOssImageResize } from '../../utils/assetUrl';
+import { copyText } from '../../utils/clipboard';
 
 const route = useRoute();
 const router = useRouter();
@@ -256,6 +371,14 @@ const inviting = ref(false);
 const generatingLink = ref(false);
 const deleting = ref(false);
 const deleteDialog = ref(false);
+const removeMemberDialog = ref(false);
+const removingMember = ref(false);
+const removingMemberTarget = ref<MemberItem | null>(null);
+const leaveDialog = ref(false);
+const leaving = ref(false);
+const transferDialog = ref(false);
+const transferring = ref(false);
+const transferTargetUserId = ref('');
 const editName = ref('');
 const editDesc = ref('');
 const inviteUserId = ref('');
@@ -282,6 +405,24 @@ const assignableRoles = computed(() => {
   }
   return roles;
 });
+
+const transferCandidates = computed(() =>
+  members.value
+    .filter((m) => m.role !== 'owner')
+    .map((m) => ({
+      userId: m.user_id,
+      label: `${m.user_name || m.user_id} (${roleLabel(m.role)})`,
+    }))
+);
+
+function joinUrl(code: string) {
+  return `${window.location.origin}/group/join/${encodeURIComponent(code)}`;
+}
+
+async function copyInvite(text: string, label: string) {
+  const ok = await copyText(text);
+  msg(ok ? `已复制${label}` : '复制失败', ok ? 'success' : 'error');
+}
 
 function canManageMember(m: MemberItem): boolean {
   const myRole = group.value?.role;
@@ -326,20 +467,24 @@ async function load() {
   const gid = groupId.value;
   if (!gid) return;
   loading.value = true;
+  inviteLink.value = '';
+  inviteCodes.value = [];
   try {
     const [g, m] = await Promise.all([
       server.group.getById.query(gid),
       server.group.listMembers.query(gid),
     ]);
+    if (groupId.value !== gid) return;
     group.value = { ...(g as any) };
     members.value = m as MemberItem[];
     editName.value = g.name ?? '';
     editDesc.value = g.description ?? '';
     if (['owner', 'admin'].includes((g as any).role)) loadInviteCodes();
   } catch (e: any) {
+    if (groupId.value !== gid) return;
     msg(e.message || '加载失败', 'error');
   } finally {
-    loading.value = false;
+    if (groupId.value === gid) loading.value = false;
   }
 }
 
@@ -430,13 +575,69 @@ async function changeRole(userId: string, role: string) {
   }
 }
 
-async function removeMember(userId: string) {
+function askRemoveMember(m: MemberItem) {
+  removingMemberTarget.value = m;
+  removeMemberDialog.value = true;
+}
+
+async function confirmRemoveMember() {
+  if (!removingMemberTarget.value) return;
+  removingMember.value = true;
   try {
-    await server.group.removeMember.mutate({ groupId: groupId.value, userId });
+    await server.group.removeMember.mutate({ groupId: groupId.value, userId: removingMemberTarget.value.user_id });
+    removeMemberDialog.value = false;
+    removingMemberTarget.value = null;
     msg('成员已移除');
     await load();
   } catch (e: any) {
     msg(e.message || '操作失败', 'error');
+  } finally {
+    removingMember.value = false;
+  }
+}
+
+async function confirmLeave() {
+  const gid = groupId.value;
+  leaving.value = true;
+  try {
+    await server.group.leave.mutate(gid);
+    mainStore.setGroups(mainStore.groups.filter(g => g.id !== gid));
+    if (mainStore.activeGroupId === gid) mainStore.switchGroup(null);
+    leaveDialog.value = false;
+    msg('已退出群组');
+    router.push('/group');
+  } catch (e: any) {
+    msg(e.message || '退出失败', 'error');
+  } finally {
+    leaving.value = false;
+  }
+}
+
+function openTransferDialog() {
+  transferTargetUserId.value = transferCandidates.value[0]?.userId ?? '';
+  transferDialog.value = true;
+}
+
+async function confirmTransferOwnership() {
+  if (!transferTargetUserId.value) return;
+  transferring.value = true;
+  try {
+    await server.group.transferOwnership.mutate({
+      groupId: groupId.value,
+      newOwnerId: transferTargetUserId.value,
+    });
+    transferDialog.value = false;
+    const groups = await server.group.list.query();
+    mainStore.setGroups(groups.map(g => ({
+      id: g.id, name: g.name, role: g.role,
+      avatar: (g as any).meta?.avatar, primaryColor: (g as any).meta?.primaryColor,
+    })));
+    msg('所有权已转移');
+    await load();
+  } catch (e: any) {
+    msg(e.message || '转移失败', 'error');
+  } finally {
+    transferring.value = false;
   }
 }
 
@@ -445,6 +646,7 @@ async function deleteGroup() {
   deleting.value = true;
   try {
     await server.group.delete.mutate(gid);
+    deleteDialog.value = false;
     mainStore.setGroups(mainStore.groups.filter(g => g.id !== gid));
     if (mainStore.activeGroupId === gid) mainStore.switchGroup(null);
     msg('群组已删除');

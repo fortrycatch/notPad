@@ -17,7 +17,7 @@
       <aside class="todo-sidebar" :class="{ open: sidebarOpen }">
         <div class="sidebar-head">
           <span class="sidebar-label">列表</span>
-          <v-btn icon="mdi-plus" variant="text" size="x-small" @click="openCreateList" />
+          <v-btn v-if="canWrite" icon="mdi-plus" variant="text" size="x-small" @click="openCreateList" />
         </div>
         <v-divider />
         <div v-if="lists.length === 0" class="sidebar-empty text-medium-emphasis">
@@ -32,7 +32,27 @@
               @click="selectList(l.id)"
             >
               <v-icon size="10" :color="l.color">mdi-circle</v-icon>
-              <span class="sidebar-item-name">{{ l.name }}</span>
+              <span class="sidebar-item-name flex-grow-1">{{ l.name }}</span>
+              <div v-if="canWrite && lists.length > 1" class="sidebar-order-btns" @click.stop>
+                <v-btn
+                  icon="mdi-chevron-up"
+                  variant="text"
+                  size="x-small"
+                  density="compact"
+                  :disabled="i === 0"
+                  title="上移列表"
+                  @click="moveListOrder(i, -1)"
+                />
+                <v-btn
+                  icon="mdi-chevron-down"
+                  variant="text"
+                  size="x-small"
+                  density="compact"
+                  :disabled="i === lists.length - 1"
+                  title="下移列表"
+                  @click="moveListOrder(i, 1)"
+                />
+              </div>
             </div>
           </template>
         </div>
@@ -47,7 +67,7 @@
             {{ lists.length === 0 ? '创建一个列表开始管理待办' : '选择一个列表' }}
           </p>
           <v-btn
-            v-if="lists.length === 0"
+            v-if="lists.length === 0 && canWrite"
             variant="tonal"
             color="primary"
             class="mt-3"
@@ -71,7 +91,7 @@
             <span class="list-name">{{ activeList.name }}</span>
             <v-chip size="x-small" variant="tonal" class="ml-1">{{ doneCount }}/{{ items.length }}</v-chip>
             <v-spacer />
-            <v-menu>
+            <v-menu v-if="canWrite">
               <template #activator="{ props }">
                 <v-btn v-bind="props" icon="mdi-dots-vertical" variant="text" size="small" />
               </template>
@@ -88,7 +108,48 @@
 
           <v-divider />
 
-          <div class="add-item-row">
+          <div class="todo-filter-bar">
+            <div class="d-flex ga-2 flex-wrap">
+              <v-chip
+                size="small"
+                :color="statusFilter === 'all' ? 'primary' : undefined"
+                :variant="statusFilter === 'all' ? 'elevated' : 'outlined'"
+                @click="statusFilter = 'all'"
+              >
+                全部 ({{ items.length }})
+              </v-chip>
+              <v-chip
+                size="small"
+                :color="statusFilter === 'active' ? 'primary' : undefined"
+                :variant="statusFilter === 'active' ? 'elevated' : 'outlined'"
+                @click="statusFilter = 'active'"
+              >
+                未完成 ({{ items.length - doneCount }})
+              </v-chip>
+              <v-chip
+                size="small"
+                :color="statusFilter === 'done' ? 'primary' : undefined"
+                :variant="statusFilter === 'done' ? 'elevated' : 'outlined'"
+                @click="statusFilter = 'done'"
+              >
+                已完成 ({{ doneCount }})
+              </v-chip>
+            </div>
+            <v-text-field
+              v-model="itemSearch"
+              placeholder="筛选待办..."
+              prepend-inner-icon="mdi-magnify"
+              variant="outlined"
+              density="compact"
+              hide-details
+              clearable
+              class="todo-search-input"
+            />
+          </div>
+
+          <v-divider />
+
+          <div v-if="canWrite" class="add-item-row">
             <v-text-field
               v-model="newItemTitle"
               placeholder="添加待办..."
@@ -102,19 +163,20 @@
             <v-btn icon="mdi-plus" variant="text" size="small" :disabled="!newItemTitle.trim()" @click="quickAddItem" />
           </div>
 
-          <v-divider />
+          <v-divider v-if="canWrite" />
 
           <div v-if="itemsLoading" class="d-flex justify-center py-8">
             <v-progress-circular indeterminate color="primary" size="28" />
           </div>
-          <v-list v-else-if="items.length > 0" class="todo-items-list" bg-color="transparent">
-            <template v-for="(item, i) in items" :key="item.id">
+          <v-list v-else-if="filteredItems.length > 0" class="todo-items-list" bg-color="transparent">
+            <template v-for="(item, i) in filteredItems" :key="item.id">
               <v-divider v-if="i > 0" />
-              <v-list-item class="todo-item" @click="openEditItem(item)">
+              <v-list-item class="todo-item" @click="canWrite && openEditItem(item)">
                 <template #prepend>
                   <v-checkbox-btn
                     :model-value="!!item.done"
                     :color="item.color || activeList.color"
+                    :disabled="!canWrite"
                     @click.stop
                     @update:model-value="toggleDone(item)"
                   />
@@ -149,14 +211,14 @@
                     </button>
                   </div>
                 </div>
-                <template #append>
+                <template v-if="canWrite" #append>
                   <v-btn icon="mdi-dots-vertical" variant="text" size="x-small" @click.stop="openItemMenu(item, $event)" />
                 </template>
               </v-list-item>
             </template>
           </v-list>
           <div v-else class="empty-items text-medium-emphasis">
-            列表为空，添加第一个待办吧
+            {{ items.length > 0 ? '没有符合筛选条件的待办' : '列表为空，添加第一个待办吧' }}
           </div>
         </template>
       </main>
@@ -300,16 +362,43 @@
       </v-card>
     </v-dialog>
 
+    <!-- Delete item confirm -->
+    <v-dialog v-model="showDeleteItemDialog" max-width="380">
+      <v-card>
+        <v-card-title class="text-error">删除待办？</v-card-title>
+        <v-card-text>确定要删除「{{ deletingItemTarget?.title }}」吗？此操作不可恢复。</v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" :disabled="itemDeleting" @click="showDeleteItemDialog = false">取消</v-btn>
+          <v-btn color="error" variant="flat" :loading="itemDeleting" @click="confirmDeleteItem">删除</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <!-- Item context menu -->
     <v-menu v-model="showItemMenu" :target="itemMenuTarget" location="bottom end">
-      <v-list density="compact" min-width="140">
-        <v-list-item prepend-icon="mdi-pencil" @click="itemMenuTarget && openEditItem(itemMenuData!)">
+      <v-list density="compact" min-width="150">
+        <v-list-item prepend-icon="mdi-pencil" @click="itemMenuData && openEditItem(itemMenuData)">
           <v-list-item-title>编辑</v-list-item-title>
         </v-list-item>
-        <v-list-item prepend-icon="mdi-link-plus" @click="openAddRefForItem(itemMenuData!)">
+        <v-list-item prepend-icon="mdi-link-plus" @click="itemMenuData && openAddRefForItem(itemMenuData)">
           <v-list-item-title>关联资源</v-list-item-title>
         </v-list-item>
-        <v-list-item prepend-icon="mdi-delete" color="error" @click="deleteItem(itemMenuData!.id)">
+        <v-list-item
+          v-if="canReorderItems && itemMenuIndex > 0"
+          prepend-icon="mdi-arrow-up"
+          @click="moveItemOrder(itemMenuIndex, -1)"
+        >
+          <v-list-item-title>上移</v-list-item-title>
+        </v-list-item>
+        <v-list-item
+          v-if="canReorderItems && itemMenuIndex >= 0 && itemMenuIndex < items.length - 1"
+          prepend-icon="mdi-arrow-down"
+          @click="moveItemOrder(itemMenuIndex, 1)"
+        >
+          <v-list-item-title>下移</v-list-item-title>
+        </v-list-item>
+        <v-list-item prepend-icon="mdi-delete" color="error" @click="itemMenuData && askDeleteItem(itemMenuData)">
           <v-list-item-title>删除</v-list-item-title>
         </v-list-item>
       </v-list>
@@ -356,6 +445,7 @@ import { resolveAssetUrl, withOssImageResize } from '../utils/assetUrl';
 
 const router = useRouter();
 const mainStore = useMainStore();
+const canWrite = computed(() => mainStore.canWriteWorkspace);
 
 const TODO_ACTIVE_LIST_PREFIX = 'todoActiveListId:';
 
@@ -406,6 +496,11 @@ const activeListId = ref<string | null>(null);
 const items = ref<TodoItem[]>([]);
 const itemsLoading = ref(false);
 const newItemTitle = ref('');
+const statusFilter = ref<'all' | 'active' | 'done'>('all');
+const itemSearch = ref('');
+const showDeleteItemDialog = ref(false);
+const deletingItemTarget = ref<TodoItem | null>(null);
+const itemDeleting = ref(false);
 const snack = reactive({ show: false, text: '', color: 'success' });
 const sidebarOpen = ref(false);
 const showImagePreview = ref(false);
@@ -422,6 +517,19 @@ const fileDialogMimeType = ref('');
 
 const activeList = computed(() => lists.value.find(l => l.id === activeListId.value) ?? null);
 const doneCount = computed(() => items.value.filter(i => i.done).length);
+const canReorderItems = computed(() => canWrite.value && statusFilter.value === 'all' && !itemSearch.value?.trim());
+const filteredItems = computed(() => {
+  const kw = (itemSearch.value || '').trim().toLowerCase();
+  return items.value.filter((item) => {
+    if (statusFilter.value === 'active' && item.done) return false;
+    if (statusFilter.value === 'done' && !item.done) return false;
+    if (kw && !`${item.title} ${item.description}`.toLowerCase().includes(kw)) return false;
+    return true;
+  });
+});
+const itemMenuIndex = computed(() =>
+  itemMenuData.value ? items.value.findIndex(i => i.id === itemMenuData.value!.id) : -1
+);
 
 function msg(text: string, color = 'success') {
   snack.text = text; snack.color = color; snack.show = true;
@@ -564,13 +672,19 @@ async function loadLists() {
 }
 
 async function loadItems() {
-  if (!activeListId.value) { items.value = []; return; }
+  const listId = activeListId.value;
+  if (!listId) { items.value = []; return; }
   itemsLoading.value = true;
   try {
-    const data = await server.todo.getList.query(activeListId.value) as any;
+    const data = await server.todo.getList.query(listId) as any;
+    if (activeListId.value !== listId) return;
     items.value = data.items as TodoItem[];
-  } catch (e: any) { msg(e.message, 'error'); }
-  itemsLoading.value = false;
+  } catch (e: any) {
+    if (activeListId.value !== listId) return;
+    msg(e.message, 'error');
+  } finally {
+    if (activeListId.value === listId) itemsLoading.value = false;
+  }
 }
 
 watch(activeListId, id => {
@@ -579,6 +693,9 @@ watch(activeListId, id => {
 });
 
 watch(() => mainStore.refreshTrigger, () => {
+  statusFilter.value = 'all';
+  itemSearch.value = '';
+  items.value = [];
   loadLists();
 });
 
@@ -717,6 +834,7 @@ async function submitItemDialog() {
 }
 
 async function toggleDone(item: TodoItem) {
+  if (!canWrite.value) return;
   const next = item.done ? 0 : 1;
   try {
     await server.todo.updateItem.mutate({ id: item.id, done: next });
@@ -724,18 +842,77 @@ async function toggleDone(item: TodoItem) {
   } catch (e: any) { msg(e.message, 'error'); }
 }
 
-async function deleteItem(id: string) {
+function askDeleteItem(item: TodoItem) {
+  showItemMenu.value = false;
+  deletingItemTarget.value = item;
+  showDeleteItemDialog.value = true;
+}
+
+async function confirmDeleteItem() {
+  if (!deletingItemTarget.value) return;
+  const id = deletingItemTarget.value.id;
+  itemDeleting.value = true;
   try {
     await server.todo.deleteItem.mutate(id);
     items.value = items.value.filter(i => i.id !== id);
-    showItemMenu.value = false;
-  } catch (e: any) { msg(e.message, 'error'); }
+    showDeleteItemDialog.value = false;
+    deletingItemTarget.value = null;
+    if (showItemDialog.value && itemForm.id === id) {
+      showItemDialog.value = false;
+    }
+    msg('待办已删除');
+  } catch (e: any) {
+    msg(e.message, 'error');
+  } finally {
+    itemDeleting.value = false;
+  }
 }
 
-async function deleteCurrentItem() {
-  if (!itemForm.id) return;
-  await deleteItem(itemForm.id);
-  showItemDialog.value = false;
+function deleteCurrentItem() {
+  const target = items.value.find(i => i.id === itemForm.id);
+  if (!target) return;
+  askDeleteItem(target);
+}
+
+async function moveListOrder(index: number, delta: -1 | 1) {
+  if (!canWrite.value) return;
+  const targetIndex = index + delta;
+  if (targetIndex < 0 || targetIndex >= lists.value.length) return;
+  const next = [...lists.value];
+  const [moved] = next.splice(index, 1);
+  next.splice(targetIndex, 0, moved);
+  lists.value = next.map((l, idx) => ({ ...l, sort_order: idx }));
+  try {
+    await Promise.all(
+      lists.value.map((l, idx) =>
+        server.todo.updateList.mutate({ id: l.id, sort_order: idx })
+      )
+    );
+  } catch (e: any) {
+    msg(e.message || '排序保存失败', 'error');
+    void loadLists();
+  }
+}
+
+async function moveItemOrder(index: number, delta: -1 | 1) {
+  showItemMenu.value = false;
+  if (!canWrite.value) return;
+  const targetIndex = index + delta;
+  if (targetIndex < 0 || targetIndex >= items.value.length) return;
+  const next = [...items.value];
+  const [moved] = next.splice(index, 1);
+  next.splice(targetIndex, 0, moved);
+  items.value = next.map((it, idx) => ({ ...it, sort_order: idx }));
+  try {
+    await Promise.all(
+      items.value.map((it, idx) =>
+        server.todo.updateItem.mutate({ id: it.id, sort_order: idx })
+      )
+    );
+  } catch (e: any) {
+    msg(e.message || '排序保存失败', 'error');
+    void loadItems();
+  }
 }
 
 // ─── Item context menu ───
@@ -932,6 +1109,32 @@ async function goRef(r: TodoRef) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.sidebar-order-btns {
+  display: flex;
+  align-items: center;
+  opacity: 0.45;
+  transition: opacity 0.15s;
+}
+
+.sidebar-item:hover .sidebar-order-btns {
+  opacity: 1;
+}
+
+.todo-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 16px;
+}
+
+.todo-search-input {
+  max-width: 220px;
+  min-width: 150px;
+  flex: 1 1 160px;
 }
 
 .sidebar-empty {

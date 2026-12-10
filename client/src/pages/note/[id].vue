@@ -298,6 +298,7 @@ import { useMainStore } from '../../store/mainStore'
 import { trpc } from '../../trpc'
 import { getFileIcon, formatFileSize, formatDate } from '../../utils/format'
 import { sanitizeSafeUrl } from '../../utils/url'
+import { downloadUrl, triggerDirectDownload } from '../../utils/download'
 
 const router = useRouter()
 const route = useRoute()
@@ -400,11 +401,14 @@ const renderResourceCard = (data: any): string => {
     const safeUrl = sanitizeSafeUrl(data.url, true)
     const iconClass = getFileIconClass(data.mime || '')
     const size = data.size ? formatCardFileSize(data.size) : ''
+    const fileIdAttr = Number.isInteger(Number(data.id)) && Number(data.id) > 0
+      ? ` data-file-id="${esc(String(Number(data.id)))}"`
+      : ''
     const inner = `<span class="note-resource-card__icon mdi ${iconClass}"></span><span class="note-resource-card__body"><span class="note-resource-card__title">${name}</span>${size ? `<span class="note-resource-card__meta">${esc(size)}</span>` : ''}</span>`
-    if (!safeUrl) {
+    if (!safeUrl && !fileIdAttr) {
       return `<div class="note-resource-card note-resource-card--file">${inner}</div>`
     }
-    return `<a href="${esc(safeUrl)}" class="note-resource-card note-resource-card--file" target="_blank" rel="noreferrer noopener">${inner}</a>`
+    return `<a href="${esc(safeUrl || '#')}"${fileIdAttr} class="note-resource-card note-resource-card--file" target="_blank" rel="noreferrer noopener">${inner}</a>`
   }
 
   if (data.type === 'bookmark') {
@@ -909,7 +913,25 @@ const scrollToHeading = async (id: string) => {
   window.scrollTo({ top, behavior: 'smooth' })
 }
 
-const handleArticleClick = (event: MouseEvent) => {
+const handleArticleClick = async (event: MouseEvent) => {
+  const fileCard = (event.target as HTMLElement).closest<HTMLAnchorElement>('.note-resource-card--file[data-file-id]')
+  if (fileCard) {
+    const fileId = Number(fileCard.dataset.fileId)
+    if (Number.isInteger(fileId) && fileId > 0) {
+      event.preventDefault()
+      const fallbackHref = fileCard.getAttribute('href')
+      try {
+        const result = await trpc.file_drive.getDownloadUrl.query({ file_id: fileId })
+        triggerDirectDownload(result.url)
+      } catch {
+        if (fallbackHref && fallbackHref !== '#') {
+          downloadUrl(fallbackHref)
+        }
+      }
+      return
+    }
+  }
+
   const card = (event.target as HTMLElement).closest<HTMLAnchorElement>(
     '.note-resource-card--note, .note-resource-card--bookmark'
   )

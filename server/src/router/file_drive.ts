@@ -2,7 +2,7 @@ import path from 'node:path';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { router, needWorkspace, needGroupEditor } from '../trpc/trpc.js';
-import { deleteObject, deleteObjects, getInfo, getPublicUrl, getUploadUrl, isOwnedObjectKey } from '../utils/aliOss.js';
+import { deleteObject, deleteObjects, getDownloadUrl as getOssDownloadUrl, getInfo, getPublicUrl, getUploadUrl, isOwnedObjectKey } from '../utils/aliOss.js';
 import { DRIVE_PAGE_SIZE, fileData, fileFolderData, usageStatsData } from '../utils/sqlData.js';
 
 const driveSortSchema = z.enum(['time', 'time_desc', 'name']);
@@ -259,7 +259,8 @@ export default router({
 
         return {
             name: file.name,
-            url: getPublicUrl(file.oss_key)
+            url: await getOssDownloadUrl(file.oss_key, file.name),
+            public_url: getPublicUrl(file.oss_key)
         };
     })
 });

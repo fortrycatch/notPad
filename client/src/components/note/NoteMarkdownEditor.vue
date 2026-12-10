@@ -97,6 +97,7 @@
             :key="`preview-${mainStore.darkMode ? 'dark' : 'light'}`"
             class="note-markdown note-preview"
             v-html="previewDocument.html"
+            @click="handlePreviewClick"
           />
         </div>
       </section>
@@ -213,6 +214,7 @@ import { trpc } from '../../trpc'
 import { getFileIcon, formatFileSize } from '../../utils/format'
 import { sanitizeSafeUrl } from '../../utils/url'
 import { resolveAssetUrl } from '../../utils/assetUrl'
+import { downloadUrl, triggerDirectDownload } from '../../utils/download'
 
 interface EditorForm {
   title: string
@@ -333,11 +335,14 @@ const renderResourceCard = (data: any): string => {
     const safeUrl = sanitizeSafeUrl(data.url, true)
     const iconClass = getFileIconClass(data.mime || '')
     const size = data.size ? formatCardFileSize(data.size) : ''
+    const fileIdAttr = Number.isInteger(Number(data.id)) && Number(data.id) > 0
+      ? ` data-file-id="${esc(String(Number(data.id)))}"`
+      : ''
     const inner = `<span class="note-resource-card__icon mdi ${iconClass}"></span><span class="note-resource-card__body"><span class="note-resource-card__title">${name}</span>${size ? `<span class="note-resource-card__meta">${esc(size)}</span>` : ''}</span>`
-    if (!safeUrl) {
+    if (!safeUrl && !fileIdAttr) {
       return `<div class="note-resource-card note-resource-card--file">${inner}</div>`
     }
-    return `<a href="${esc(safeUrl)}" class="note-resource-card note-resource-card--file" target="_blank" rel="noreferrer noopener">${inner}</a>`
+    return `<a href="${esc(safeUrl || '#')}"${fileIdAttr} class="note-resource-card note-resource-card--file" target="_blank" rel="noreferrer noopener">${inner}</a>`
   }
 
   if (data.type === 'bookmark') {
@@ -758,7 +763,7 @@ const openResourcePicker = (tab: ResourcePickerTab = 'image') => {
 const handleResourceSelect = async (
   payload:
     | { type: 'image'; item: { name: string; url: string; public_url?: string } }
-    | { type: 'file'; item: { name: string; public_url: string; size: number; mime_type: string } }
+    | { type: 'file'; item: { id?: number; name: string; public_url: string; size: number; mime_type: string } }
     | { type: 'note'; item: NoteItem }
     | { type: 'bookmark'; item: { id: number; title: string; type: 'url' | 'image' | 'note' | 'file' } }
 ) => {
@@ -775,6 +780,7 @@ const handleResourceSelect = async (
     if (payload.type === 'file') {
       const cardData = JSON.stringify({
         type: 'file',
+        ...(payload.item.id ? { id: payload.item.id } : {}),
         name: payload.item.name,
         url: payload.item.public_url,
         size: payload.item.size,
@@ -803,6 +809,24 @@ const handleResourceSelect = async (
     requestAnimationFrame(() => {
       isApplyingResourceSelection.value = false
     })
+  }
+}
+
+const handlePreviewClick = async (event: MouseEvent) => {
+  const fileCard = (event.target as HTMLElement).closest<HTMLAnchorElement>('.note-resource-card--file[data-file-id]')
+  if (!fileCard) return
+  const fileId = Number(fileCard.dataset.fileId)
+  if (!Number.isInteger(fileId) || fileId <= 0) return
+
+  event.preventDefault()
+  const fallbackHref = fileCard.getAttribute('href')
+  try {
+    const result = await trpc.file_drive.getDownloadUrl.query({ file_id: fileId })
+    triggerDirectDownload(result.url)
+  } catch {
+    if (fallbackHref && fallbackHref !== '#') {
+      downloadUrl(fallbackHref)
+    }
   }
 }
 

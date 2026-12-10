@@ -74,7 +74,18 @@
             <span class="bookmark-topbar-btn-label">编辑</span>
           </v-btn>
           <v-btn
-            v-if="safeBookmarkUrl"
+            v-if="bookmark.type === 'file' && fileBookmarkRefId > 0"
+            variant="text"
+            density="comfortable"
+            prepend-icon="mdi-download"
+            title="下载文件"
+            :loading="downloadingFile"
+            @click="downloadBookmarkFile"
+          >
+            <span class="bookmark-topbar-btn-label">下载文件</span>
+          </v-btn>
+          <v-btn
+            v-else-if="safeBookmarkUrl"
             variant="text"
             density="comfortable"
             prepend-icon="mdi-open-in-new"
@@ -235,6 +246,7 @@ import { useMainStore } from '../../store/mainStore'
 import { formatDate } from '../../utils/format'
 import { sanitizeSafeUrl } from '../../utils/url'
 import { withOssImageResize } from '../../utils/assetUrl'
+import { downloadUrl, triggerDirectDownload } from '../../utils/download'
 
 interface TagItem {
   id: number
@@ -315,6 +327,28 @@ const renderedHtml = computed(() => {
 
 
 const safeBookmarkUrl = computed(() => sanitizeSafeUrl(bookmark.value?.url, false))
+const fileBookmarkRefId = computed(() => {
+  const n = Number(bookmark.value?.ref_id)
+  return Number.isInteger(n) && n > 0 ? n : 0
+})
+const downloadingFile = ref(false)
+
+const downloadBookmarkFile = async () => {
+  if (!fileBookmarkRefId.value || downloadingFile.value) return
+  downloadingFile.value = true
+  try {
+    const result = await server.file_drive.getDownloadUrl.query({ file_id: fileBookmarkRefId.value })
+    triggerDirectDownload(result.url)
+  } catch (err: any) {
+    if (err?.data?.code === 'NOT_FOUND' && safeBookmarkUrl.value) {
+      downloadUrl(safeBookmarkUrl.value)
+      return
+    }
+    showTip(err?.message || '获取下载链接失败', 'error')
+  } finally {
+    downloadingFile.value = false
+  }
+}
 
 const openExternalUrl = (url: string) => {
   const safe = sanitizeSafeUrl(url, false)

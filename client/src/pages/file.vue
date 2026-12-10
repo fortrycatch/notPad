@@ -153,6 +153,7 @@
                 variant="text"
                 icon="mdi-download"
                 title="下载"
+                :loading="downloadingFileId === file.id"
                 @click.stop="downloadFile(file)"
               />
               <v-menu>
@@ -427,7 +428,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { server } from '../server'
 import { putWithUploadProgress } from '../utils/putWithUploadProgress'
 import { formatFileSize, formatDate, getFileIcon } from '../utils/format'
-import { downloadUrl } from '../utils/download'
+import { triggerDirectDownload } from '../utils/download'
 import { copyText } from '../utils/clipboard'
 import { useMainStore } from '../store/mainStore'
 
@@ -703,8 +704,22 @@ const copyFileUrl = async (file: DriveFile) => {
   showMessage(ok ? '链接已复制' : '复制失败')
 }
 
-const downloadFile = (file: DriveFile) => {
-  downloadUrl(file.public_url)
+const downloadingFileId = ref<number | null>(null)
+
+const downloadFile = async (file: DriveFile) => {
+  if (downloadingFileId.value === file.id) return
+  downloadingFileId.value = file.id
+  try {
+    const result = await server.file_drive.getDownloadUrl.query({ file_id: file.id })
+    triggerDirectDownload(result.url)
+  } catch (error: any) {
+    console.error('获取下载链接失败:', error)
+    showMessage(error?.message || '获取下载链接失败，请稍后重试')
+  } finally {
+    if (downloadingFileId.value === file.id) {
+      downloadingFileId.value = null
+    }
+  }
 }
 
 const openDeleteFolder = (folder: DriveFolder) => {

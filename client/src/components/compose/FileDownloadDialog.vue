@@ -16,23 +16,27 @@
         <v-btn icon="mdi-close" variant="text" @click="close" />
       </v-card-title>
 
-      <v-card-text v-if="!fileUrl" class="d-flex align-center justify-center pa-6">
+      <v-card-text v-if="!canDownload && !loadingMeta" class="text-body-2 text-medium-emphasis pa-6 text-center">
+        暂无可用的下载链接
+      </v-card-text>
+      <v-card-text v-else-if="loadingMeta && !canDownload" class="d-flex align-center justify-center pa-6">
         <v-progress-circular indeterminate color="primary" size="28" />
-        <span class="ml-3 text-body-2 text-medium-emphasis">正在获取下载链接...</span>
+        <span class="ml-3 text-body-2 text-medium-emphasis">正在获取文件信息...</span>
       </v-card-text>
 
       <v-card-actions class="file-actions">
         <v-btn
           color="primary"
           prepend-icon="mdi-download"
-          :disabled="!fileUrl"
+          :loading="downloading"
+          :disabled="!canDownload"
           @click="download"
         >
           下载
         </v-btn>
         <v-btn
           prepend-icon="mdi-link-variant"
-          :disabled="!fileUrl"
+          :disabled="!effectivePublicUrl"
           @click="copyUrl"
         >
           复制链接
@@ -49,18 +53,22 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { server } from '../../server'
 import { formatFileSize, getFileIcon } from '../../utils/format'
-import { downloadUrl } from '../../utils/download'
+import { downloadUrl, triggerDirectDownload } from '../../utils/download'
 import { copyText } from '../../utils/clipboard'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
   fileName: string
-  fileUrl: string
+  fileUrl?: string
+  fileId?: number
   fileSize?: number
   mimeType?: string
 }>(), {
+  fileUrl: '',
+  fileId: 0,
   fileSize: 0,
   mimeType: ''
 })
@@ -72,22 +80,74 @@ const emit = defineEmits<{
 const close = () => emit('update:modelValue', false)
 
 const fileIcon = computed(() => getFileIcon(props.mimeType))
+const downloading = ref(false)
+const loadingMeta = ref(false)
+const resolvedPublicUrl = ref('')
 
-const download = () => {
-  if (!props.fileUrl) return
-  downloadUrl(props.fileUrl)
-}
+const effectivePublicUrl = computed(() => props.fileUrl || resolvedPublicUrl.value)
+const canDownload = computed(() => Boolean((props.fileId && props.fileId > 0) || effectivePublicUrl.value))
 
 const snackShow = ref(false)
 const snackText = ref('')
 const snackColor = ref('success')
 
-const copyUrl = async () => {
-  if (!props.fileUrl) return
-  const ok = await copyText(props.fileUrl)
-  snackText.value = ok ? '链接已复制' : '复制失败'
-  snackColor.value = ok ? 'success' : 'error'
+const showTip = (text: string, color = 'success') => {
+  snackText.value = text
+  snackColor.value = color
   snackShow.value = true
+}
+
+watch(
+  [() => props.modelValue, () => props.fileId, () => props.fileUrl],
+  async ([open, fileId, fileUrl]) => {
+    resolvedPublicUrl.value = ''
+    if (!open || !fileId || fileId <= 0 || fileUrl) return
+    loadingMeta.value = true
+    try {
+      const result = await server.file_drive.getDownloadUrl.query({ file_id: fileId })
+      if (props.modelValue && props.fileId === fileId) {
+        resolvedPublicUrl.value = result.public_url || ''
+      }
+    } catch {
+      /* ignore - download button will still report error if clicked */
+    } finally {
+      loadingMeta.value = false
+    }
+  }
+)
+
+const download = async () => {
+  if (downloading.value) return
+
+  if (props.fileId && props.fileId > 0) {
+    downloading.value = true
+    try {
+      const result = await server.file_drive.getDownloadUrl.query({ file_id: props.fileId })
+      if (!resolvedPublicUrl.value && result.public_url) {
+        resolvedPublicUrl.value = result.public_url
+      }
+      triggerDirectDownload(result.url)
+      return
+    } catch (error: any) {
+      if (error?.data?.code === 'NOT_FOUND' && effectivePublicUrl.value) {
+        downloadUrl(effectivePublicUrl.value)
+        return
+      }
+      showTip(error?.message || '获取下载链接失败', 'error')
+      return
+    } finally {
+      downloading.value = false
+    }
+  }
+
+  if (!effectivePublicUrl.value) return
+  downloadUrl(effectivePublicUrl.value)
+}
+
+const copyUrl = async () => {
+  if (!effectivePublicUrl.value) return
+  const ok = await copyText(effectivePublicUrl.value)
+  showTip(ok ? '链接已复制' : '复制失败', ok ? 'success' : 'error')
 }
 </script>
 

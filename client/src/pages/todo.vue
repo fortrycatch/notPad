@@ -422,6 +422,7 @@
 
     <FileDownloadDialog
       v-model="showFileDialog"
+      :file-id="fileDialogId"
       :file-name="fileDialogName"
       :file-url="fileDialogUrl"
       :file-size="fileDialogSize"
@@ -510,6 +511,7 @@ const previewImageId = ref(0);
 const previewImageSize = ref(0);
 const previewImageDate = ref('');
 const showFileDialog = ref(false);
+const fileDialogId = ref(0);
 const fileDialogName = ref('');
 const fileDialogUrl = ref('');
 const fileDialogSize = ref(0);
@@ -604,7 +606,8 @@ function openImagePreview(url: string, name: string, id = 0, size = 0, date = ''
   showImagePreview.value = true;
 }
 
-function openFileDialog(name: string, url: string, mimeType = '', size = 0) {
+function openFileDialog(name: string, url: string, mimeType = '', size = 0, fileId = 0) {
+  fileDialogId.value = fileId;
   fileDialogName.value = name;
   fileDialogUrl.value = url;
   fileDialogMimeType.value = mimeType;
@@ -989,11 +992,7 @@ async function goRef(r: TodoRef) {
     return;
   }
   if (r.type === 'file') {
-    openFileDialog(r.title, '', r.mimeType);
-    try {
-      const result = await server.file_drive.getDownloadUrl.query({ file_id: Number(r.refId) });
-      fileDialogUrl.value = result.url;
-    } catch { /* keep disabled */ }
+    openFileDialog(r.title, '', r.mimeType, 0, Number(r.refId));
     return;
   }
   if (r.bookmarkType === 'note' && r.targetRefId) {
@@ -1004,8 +1003,8 @@ async function goRef(r: TodoRef) {
     openImagePreview(resolveBookmarkImageUrl(r.url), r.title, r.targetRefId ? Number(r.targetRefId) : 0);
     return;
   }
-  if (r.bookmarkType === 'file' && r.url) {
-    openFileDialog(r.title, r.url);
+  if (r.bookmarkType === 'file' && (r.url || r.targetRefId)) {
+    openFileDialog(r.title, r.url || '', '', 0, r.targetRefId ? Number(r.targetRefId) : 0);
     return;
   }
   router.push(`/bookmark/${r.refId}`);

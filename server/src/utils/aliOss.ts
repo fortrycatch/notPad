@@ -1,6 +1,9 @@
 import OSS from 'ali-oss';
 import config from '../config.js';
 import { generateUserCode, getUUID } from './userCode.js';
+import { buildContentDisposition } from './contentDisposition.js';
+
+export { buildContentDisposition };
 
 export type OssPathKey = keyof typeof config.aliOss.paths;
 
@@ -36,6 +39,15 @@ export function getPublicHost() {
 
 export function getPublicUrl(filename: string) {
     return `${publicHost}/${filename}`;
+}
+
+export async function getDownloadUrl(ossKey: string, downloadName: string, expires = 300): Promise<string> {
+    const disposition = buildContentDisposition(downloadName, ossKey);
+    return await aliOss.signatureUrlV4('GET', expires, {
+        queries: {
+            'response-content-disposition': disposition
+        }
+    }, ossKey);
 }
 
 export async function list(userId: string, pathKey: OssPathKey = 'image') {

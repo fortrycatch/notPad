@@ -476,6 +476,7 @@
 
     <FileDownloadDialog
       v-model="showFileDialog"
+      :file-id="fileDialogId"
       :file-name="fileDialogName"
       :file-url="fileDialogUrl"
     />
@@ -694,6 +695,7 @@ const previewImageId = ref(0)
 const previewImageDate = ref('')
 
 const showFileDialog = ref(false)
+const fileDialogId = ref(0)
 const fileDialogName = ref('')
 const fileDialogUrl = ref('')
 
@@ -714,9 +716,10 @@ const openBookmark = (bm: BookmarkItem) => {
     showImagePreview.value = true
     return
   }
-  if (bm.type === 'file' && bm.url) {
+  if (bm.type === 'file' && (bm.url || bm.ref_id)) {
+    fileDialogId.value = bm.ref_id ? Number(bm.ref_id) : 0
     fileDialogName.value = bm.title
-    fileDialogUrl.value = bm.url
+    fileDialogUrl.value = bm.url || ''
     showFileDialog.value = true
     return
   }

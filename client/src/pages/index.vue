@@ -142,6 +142,7 @@
 
   <FileDownloadDialog
     v-model="showFileDialog"
+    :file-id="fileDialogId"
     :file-name="fileDialogName"
     :file-url="fileDialogUrl"
     :file-size="fileDialogSize"
@@ -332,6 +333,7 @@ const previewImageSize = ref(0)
 const previewImageDate = ref('')
 
 const showFileDialog = ref(false)
+const fileDialogId = ref(0)
 const fileDialogName = ref('')
 const fileDialogUrl = ref('')
 const fileDialogSize = ref(0)
@@ -362,9 +364,10 @@ const handleClick = async (item: TimelineItem) => {
       showImagePreview.value = true
       return
     }
-    if (sub === 'file' && item.url) {
+    if (sub === 'file' && (item.url || item.ref_id)) {
+      fileDialogId.value = item.ref_id ? Number(item.ref_id) : 0
       fileDialogName.value = displayName(item)
-      fileDialogUrl.value = item.url
+      fileDialogUrl.value = item.url || ''
       fileDialogSize.value = 0
       fileDialogMimeType.value = ''
       showFileDialog.value = true
@@ -385,15 +388,12 @@ const handleClick = async (item: TimelineItem) => {
   }
 
   if (item.type === 'file') {
+    fileDialogId.value = Number(item.id)
     fileDialogName.value = displayName(item)
     fileDialogSize.value = item.size
     fileDialogMimeType.value = item.summary
-    fileDialogUrl.value = ''
+    fileDialogUrl.value = item.public_url || ''
     showFileDialog.value = true
-    try {
-      const result = await server.file_drive.getDownloadUrl.query({ file_id: Number(item.id) })
-      fileDialogUrl.value = result.url
-    } catch { /* download button stays disabled */ }
     return
   }
 }

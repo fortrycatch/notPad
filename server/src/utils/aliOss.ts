@@ -72,3 +72,27 @@ export async function getInfo(filename: string) {
         return null
     }
 }
+
+export async function deleteObject(filename: string): Promise<void> {
+    if (!filename) return
+    try {
+        await aliOss.delete(filename)
+    } catch (error: any) {
+        if (error?.code === 'NoSuchKey' || error?.status === 404) return
+        console.error('删除 OSS 对象失败:', filename, error)
+    }
+}
+
+export async function deleteObjects(filenames: string[]): Promise<void> {
+    const valid = filenames.filter(Boolean)
+    if (valid.length === 0) return
+    const CHUNK = 1000
+    for (let i = 0; i < valid.length; i += CHUNK) {
+        const chunk = valid.slice(i, i + CHUNK)
+        try {
+            await aliOss.deleteMulti(chunk, { quiet: true })
+        } catch (error) {
+            console.error('批量删除 OSS 对象失败:', error)
+        }
+    }
+}

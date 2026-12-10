@@ -31,8 +31,11 @@
     :image-id="image.id"
     :image-size="image.size"
     :image-date="image.created_at"
+    :image-remark="image.remark || ''"
     :all-tags="allTags"
-    @renamed="emit('renamed')"
+    @renamed="(name) => emit('renamed', image.id, name)"
+    @remark-updated="(remark) => emit('remarkUpdated', image.id, remark)"
+    @deleted="(id) => emit('deleted', id)"
     @tag-changed="emit('tagChanged')"
   />
 </template>
@@ -54,7 +57,9 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'renamed'): void
+  (e: 'renamed', id: number, name: string): void
+  (e: 'remarkUpdated', id: number, remark: string): void
+  (e: 'deleted', id: number): void
   (e: 'tagChanged'): void
 }>()
 

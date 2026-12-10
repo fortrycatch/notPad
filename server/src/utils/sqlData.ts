@@ -490,6 +490,28 @@ export const imageData = {
       [name, id, ...ow.params]
     )
     return result.affectedRows > 0
+  },
+  updateRemark: async (id: number, remark: string, userId: string, groupId: string | null = null): Promise<boolean> => {
+    const ow = ownerWhere(userId, groupId)
+    const [result] = await pool.execute<ResultSetHeader>(
+      `UPDATE images SET remark = ? WHERE id = ? AND ${ow.sql}`,
+      [remark, id, ...ow.params]
+    )
+    return result.affectedRows > 0
+  },
+  deleteImage: async (id: number, userId: string, groupId: string | null = null): Promise<Image | null> => {
+    const existing = await imageData.getById(id, userId, groupId)
+    if (!existing) return null
+    const ow = ownerWhere(userId, groupId)
+    const [result] = await pool.execute<ResultSetHeader>(
+      `DELETE FROM images WHERE id = ? AND ${ow.sql}`,
+      [id, ...ow.params]
+    )
+    if (result.affectedRows > 0) {
+      await pool.execute('DELETE FROM image_tag_map WHERE image_id = ?', [id])
+      return existing
+    }
+    return null
   }
 }
 

@@ -41,11 +41,11 @@
           />
         </v-btn-toggle>
 
-        <v-btn variant="tonal" prepend-icon="mdi-tag-multiple" @click="showTagManager = true">
+        <v-btn v-if="canWrite" variant="tonal" prepend-icon="mdi-tag-multiple" @click="showTagManager = true">
           标签管理
         </v-btn>
 
-        <v-btn color="primary" prepend-icon="mdi-upload" @click="openUploadDialog">
+        <v-btn v-if="canWrite" color="primary" prepend-icon="mdi-upload" @click="openUploadDialog">
           上传图片
         </v-btn>
       </div>
@@ -82,12 +82,14 @@
     <div v-else-if="list.length > 0" class="images-grid">
       <ImageCard
         v-for="image in list"
-        :key="image.url"
+        :key="image.id"
         :image="image"
         :all-tags="tags"
-        @renamed="getList()"
+        @renamed="handleImageRenamed"
+        @remark-updated="handleImageRemarkUpdated"
+        @deleted="handleImageDeleted"
+        @tag-changed="handleImageTagChanged"
       />
-      <!-- 目前刷新机制不太好所以删掉了@tag-changed="getList()" -->
     </div>
 
     <div v-else class="empty-state">
@@ -130,11 +132,11 @@
       </v-list>
     </v-menu>
 
-    <v-btn variant="text" prepend-icon="mdi-tag-multiple" @click="showTagManager = true">
+    <v-btn v-if="canWrite" variant="text" prepend-icon="mdi-tag-multiple" @click="showTagManager = true">
       标签
     </v-btn>
 
-    <v-btn color="primary" prepend-icon="mdi-upload" @click="openUploadDialog">
+    <v-btn v-if="canWrite" color="primary" prepend-icon="mdi-upload" @click="openUploadDialog">
       上传
     </v-btn>
   </div>
@@ -164,21 +166,34 @@
     </v-card>
   </v-dialog>
 
-  <v-dialog v-model="showUploadDialog" max-width="600">
+  <v-dialog v-model="showUploadDialog" max-width="600" :persistent="uploading">
     <v-card>
       <v-card-title class="dialog-title">上传图片</v-card-title>
       <v-card-text>
         <div class="upload-tip">
-          选择图片、拖入文件，或直接在页面中粘贴截图/图片文件。
+          支持一次选择多张图片、拖入文件，或直接在页面中粘贴截图。
         </div>
         <v-file-input
-          v-model="file"
-          label="选择或拖动图片到这里"
+          v-model="uploadFiles"
+          label="选择或拖动图片到这里（支持多选）"
           accept="image/*"
           prepend-icon="mdi-paperclip"
           variant="outlined"
           rounded="lg"
+          multiple
+          chips
           show-size
+          :disabled="uploading"
+        />
+        <v-text-field
+          v-model="uploadRemark"
+          label="备注（可选）"
+          variant="outlined"
+          density="comfortable"
+          maxlength="2000"
+          hide-details
+          class="mb-3"
+          :disabled="uploading"
         />
         <div v-if="tags.length > 0" class="upload-tags-section">
           <div class="text-caption text-medium-emphasis mb-1">标签</div>
@@ -189,16 +204,27 @@
               :color="uploadSelectedTagIds.includes(tag.id) ? 'primary' : undefined"
               :variant="uploadSelectedTagIds.includes(tag.id) ? 'elevated' : 'outlined'"
               size="small"
+              :disabled="uploading"
               @click="toggleUploadTag(tag.id)"
             >
               {{ tag.name }}
             </v-chip>
           </div>
         </div>
+        <template v-if="uploading">
+          <v-progress-linear
+            :model-value="uploadPercent"
+            color="primary"
+            class="mt-4"
+          />
+          <div class="text-caption text-medium-emphasis text-end mt-1">
+            {{ uploadStatusText }} ({{ uploadPercent }}%)
+          </div>
+        </template>
       </v-card-text>
       <v-card-actions>
         <v-spacer />
-        <v-btn @click="showUploadDialog = false">取消</v-btn>
+        <v-btn :disabled="uploading" @click="showUploadDialog = false">取消</v-btn>
         <v-btn color="primary" @click="uploadImage" :loading="uploading">上传</v-btn>
       </v-card-actions>
     </v-card>
@@ -242,8 +268,8 @@
     </v-card>
   </v-dialog>
 
-  <v-snackbar v-model="showAlert" color="warning" timeout="3000" location="top">
-    <v-icon start>mdi-alert-circle</v-icon>
+  <v-snackbar v-model="showAlert" :color="alertColor" timeout="3000" location="top">
+    <v-icon start>{{ alertColor === 'success' ? 'mdi-check-circle' : 'mdi-alert-circle' }}</v-icon>
     {{ alertMessage }}
   </v-snackbar>
 </template>
@@ -253,8 +279,10 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ImageCard from '../components/compose/ImageCard.vue'
 import { server } from '../server'
 import { useMainStore } from '../store/mainStore'
+import { putWithUploadProgress } from '../utils/putWithUploadProgress'
 
 const mainStore = useMainStore()
+const canWrite = computed(() => mainStore.canWriteWorkspace)
 
 type SortKey = 'time_desc' | 'time' | 'name'
 
@@ -272,10 +300,14 @@ const sortOptions: Array<{ value: SortKey; label: string; icon: string }> = [
 const showUploadDialog = ref(false)
 const showSearchDialog = ref(false)
 const showTagManager = ref(false)
-const file = ref<File | null>(null)
+const uploadFiles = ref<File[]>([])
+const uploadRemark = ref('')
+const uploadPercent = ref(0)
+const uploadStatusText = ref('')
 const page = ref(0)
 const showAlert = ref(false)
 const alertMessage = ref('')
+const alertColor = ref('warning')
 const sortKey = ref<SortKey>('time_desc')
 const search = ref('')
 const loading = ref(false)
@@ -298,13 +330,17 @@ const activeSortLabel = computed(() => {
   return sortOptions.find((option) => option.value === sortKey.value)?.label || '最新上传'
 })
 
-const showAlert3s = (message: string) => {
+const showAlert3s = (message: string, color = 'warning') => {
+  alertColor.value = color
   showAlert.value = true
   alertMessage.value = message
 }
 
 const openUploadDialog = () => {
   uploadSelectedTagIds.value = []
+  uploadRemark.value = ''
+  uploadPercent.value = 0
+  uploadStatusText.value = ''
   showUploadDialog.value = true
 }
 
@@ -318,62 +354,116 @@ const toggleUploadTag = (id: number) => {
 }
 
 const uploadImage = async () => {
-  if (!file.value) {
-    showAlert3s('请选择文件')
+  const selected = Array.isArray(uploadFiles.value)
+    ? uploadFiles.value
+    : uploadFiles.value
+      ? [uploadFiles.value]
+      : []
+
+  if (selected.length === 0) {
+    showAlert3s('请选择至少一张图片')
     return
   }
 
   try {
     uploading.value = true
-    const uploadUrl = await server.image_bed.getUploadUrl.query({
-      filename: file.value.name,
-      type: file.value.type
-    })
+    const totalCount = selected.length
+    const remark = uploadRemark.value.trim()
 
-    const res = await fetch(uploadUrl.url, {
-      method: 'PUT',
-      body: file.value
-    })
+    for (let i = 0; i < totalCount; i++) {
+      const current = selected[i]
+      const mimeType = current.type || 'image/png'
+      uploadStatusText.value = `正在上传 ${i + 1}/${totalCount}: ${current.name}`
 
-    if (!res.ok) {
-      throw new Error('上传失败')
-    }
+      const uploadUrl = await server.image_bed.getUploadUrl.query({
+        filename: current.name,
+        type: mimeType
+      })
 
-    const result = await server.image_bed.addImage.mutate({
-      name: file.value.name,
-      filename: uploadUrl.filename,
-      remark: ''
-    })
+      await putWithUploadProgress(uploadUrl.url, current, mimeType, (loaded, total) => {
+        const fileRatio = total > 0 ? Math.min(1, loaded / total) : 0
+        uploadPercent.value = Math.min(100, Math.round(((i + fileRatio) / totalCount) * 100))
+      })
 
-    if (uploadSelectedTagIds.value.length > 0 && result.insertId) {
-      await Promise.all(
-        uploadSelectedTagIds.value.map((tagId) =>
-          server.image_bed.addTagToImage.mutate({ image_id: result.insertId, tag_id: tagId })
+      const result = await server.image_bed.addImage.mutate({
+        name: current.name,
+        filename: uploadUrl.filename,
+        remark
+      })
+
+      if (uploadSelectedTagIds.value.length > 0 && result.insertId) {
+        await Promise.all(
+          uploadSelectedTagIds.value.map((tagId) =>
+            server.image_bed.addTagToImage.mutate({ image_id: result.insertId, tag_id: tagId })
+          )
         )
-      )
+      }
+
+      uploadPercent.value = Math.round(((i + 1) / totalCount) * 100)
     }
 
-    file.value = null
+    uploadFiles.value = []
+    uploadRemark.value = ''
     uploadSelectedTagIds.value = []
     showUploadDialog.value = false
+    showAlert3s(totalCount > 1 ? `已成功上传 ${totalCount} 张图片` : '图片上传成功', 'success')
     await getList()
-  } catch (error) {
+  } catch (error: any) {
     console.error('上传图片失败:', error)
-    showAlert3s('上传失败，请稍后重试')
+    showAlert3s(error?.message || '上传失败，请稍后重试', 'error')
   } finally {
     uploading.value = false
+    uploadPercent.value = 0
+    uploadStatusText.value = ''
+  }
+}
+
+function handleImageRenamed(id: number, name: string) {
+  const target = list.value.find((item) => item.id === id)
+  if (target) target.name = name
+}
+
+function handleImageRemarkUpdated(id: number, remark: string) {
+  const target = list.value.find((item) => item.id === id)
+  if (target) target.remark = remark
+}
+
+function handleImageDeleted(id: number) {
+  list.value = list.value.filter((item) => item.id !== id)
+  showAlert3s('图片已删除', 'success')
+}
+
+function handleImageTagChanged() {
+  if (activeTagId.value !== null) {
+    void getList()
   }
 }
 
 function pasteHandler(e: ClipboardEvent) {
+  if (!canWrite.value) return
+  const target = e.target as HTMLElement | null
+  if (
+    !showUploadDialog.value &&
+    target &&
+    (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+  ) {
+    return
+  }
+
   const items = e.clipboardData?.items
   if (!items?.length) return
 
-  const pasteFile = Array.from(items).find((item) => item.kind === 'file')?.getAsFile()
-  if (!pasteFile) return
+  const pastedImages = Array.from(items)
+    .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+    .map((item) => item.getAsFile())
+    .filter((f): f is File => Boolean(f))
+
+  if (pastedImages.length === 0) return
 
   e.preventDefault()
-  file.value = pasteFile
+  uploadFiles.value = showUploadDialog.value
+    ? [...uploadFiles.value, ...pastedImages]
+    : pastedImages
   showUploadDialog.value = true
 }
 

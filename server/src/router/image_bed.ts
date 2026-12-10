@@ -1,6 +1,6 @@
 import { router, needWorkspace, needGroupEditor } from '../trpc/trpc.js';
 import { z } from 'zod';
-import { getInfo, getPublicUrl, getUploadUrl, isOwnedObjectKey } from '../utils/aliOss.js';
+import { deleteObject, getInfo, getPublicUrl, getUploadUrl, isOwnedObjectKey } from '../utils/aliOss.js';
 import { TRPCError } from '@trpc/server';
 import { imageData, imageTagData, usageStatsData } from '../utils/sqlData.js';
 
@@ -60,6 +60,28 @@ export default router({
             throw new TRPCError({ code: 'NOT_FOUND', message: '图片不存在' });
         }
         return true
+    }),
+    updateRemark: needGroupEditor.input(z.object({
+        id: z.number().int().positive(),
+        remark: z.string().max(2000)
+    })).mutation(async ({ input, ctx }) => {
+        const ok = await imageData.updateRemark(input.id, input.remark, ctx.user_id!, ctx.group_id)
+        if (!ok) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '图片不存在' });
+        }
+        return true
+    }),
+    delete: needGroupEditor.input(z.object({
+        id: z.number().int().positive()
+    })).mutation(async ({ input, ctx }) => {
+        const deleted = await imageData.deleteImage(input.id, ctx.user_id!, ctx.group_id)
+        if (!deleted) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '图片不存在' });
+        }
+        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_images_count', -1).catch(() => {});
+        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_images_size', -Number(deleted.size || 0)).catch(() => {});
+        void deleteObject(deleted.url)
+        return { success: true }
     }),
     list: needWorkspace.input(z.object({
         user_id: z.string().optional(),

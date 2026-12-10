@@ -366,6 +366,10 @@
             </v-card-actions>
         </v-card>
     </v-dialog>
+
+    <v-snackbar v-model="snackShow" :color="snackColor" :timeout="2000" location="top">
+        {{ snackText }}
+    </v-snackbar>
 </template>
 
 <script lang="ts">
@@ -377,6 +381,7 @@ export default {
 <script lang="ts" setup>
 import { ref, computed } from 'vue'
 import { triggerDownload } from '../../utils/download'
+import { copyText } from '../../utils/clipboard'
 
 const props = defineProps<{
     modelValue: boolean
@@ -547,23 +552,27 @@ const resetOssParams = () => {
     }
 }
 
+const snackShow = ref(false)
+const snackText = ref('')
+const snackColor = ref('success')
+
+const showTip = (text: string, ok: boolean) => {
+    snackText.value = text
+    snackColor.value = ok ? 'success' : 'error'
+    snackShow.value = true
+}
+
 // 复制处理后的链接
 const copyProcessedUrl = async () => {
-    try {
-        await navigator.clipboard.writeText(processedImageUrl.value)
-    } catch (err) {
-        console.error('复制失败:', err)
-    }
+    const ok = await copyText(processedImageUrl.value)
+    showTip(ok ? '已复制处理后的链接' : '复制失败', ok)
 }
 
 // 复制处理后的 Markdown
 const copyProcessedMarkdown = async () => {
-    try {
-        const markdown = `![${props.imageName}](${processedImageUrl.value})`
-        await navigator.clipboard.writeText(markdown)
-    } catch (err) {
-        console.error('复制失败:', err)
-    }
+    const markdown = `![${props.imageName}](${processedImageUrl.value})`
+    const ok = await copyText(markdown)
+    showTip(ok ? '已复制 Markdown' : '复制失败', ok)
 }
 
 // 下载处理后的图片

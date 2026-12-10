@@ -518,6 +518,7 @@ function buildTodoRef(payload: { type: string; item: any }): TodoRef | null {
     };
   }
   if (payload.type === 'image') {
+    if (payload.item.id == null) return null;
     return {
       type: 'image',
       refId: String(payload.item.id),

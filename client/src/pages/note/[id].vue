@@ -391,6 +391,20 @@ const renderResourceCard = (data: any): string => {
     return `<a href="${esc(safeUrl)}" class="note-resource-card note-resource-card--file" target="_blank" rel="noreferrer noopener">${inner}</a>`
   }
 
+  if (data.type === 'bookmark') {
+    const title = esc(data.title || '书签')
+    const href = `/bookmark/${encodeURIComponent(String(data.id))}`
+    const kind = typeof data.kind === 'string' ? data.kind : ''
+    const kindMeta: Record<string, string> = {
+      url: '链接书签',
+      image: '图片书签',
+      note: '笔记书签',
+      file: '文件书签'
+    }
+    const meta = esc(kindMeta[kind] || '书签')
+    return `<a href="${esc(href)}" class="note-resource-card note-resource-card--bookmark"><span class="note-resource-card__icon mdi mdi-bookmark-multiple-outline"></span><span class="note-resource-card__body"><span class="note-resource-card__title">${title}</span><span class="note-resource-card__meta">${meta}</span></span></a>`
+  }
+
   return ''
 }
 
@@ -871,7 +885,9 @@ const scrollToHeading = async (id: string) => {
 }
 
 const handleArticleClick = (event: MouseEvent) => {
-  const card = (event.target as HTMLElement).closest<HTMLAnchorElement>('.note-resource-card--note')
+  const card = (event.target as HTMLElement).closest<HTMLAnchorElement>(
+    '.note-resource-card--note, .note-resource-card--bookmark'
+  )
   if (!card) return
 
   const href = card.getAttribute('href')

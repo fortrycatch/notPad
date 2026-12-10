@@ -955,6 +955,9 @@ const uploadImage = async () => {
 
     const uploadResult = await fetch(uploadUrl.url, {
       method: 'PUT',
+      headers: {
+        'Content-Type': file.type
+      },
       body: file
     })
 
@@ -962,18 +965,19 @@ const uploadImage = async () => {
       throw new Error('上传文件失败')
     }
 
+    const added = await trpc.image_bed.addImage.mutate({
+      name: file.name,
+      filename: uploadUrl.filename,
+      remark: ''
+    })
+
     const selectedImage: ImageItem = {
+      id: added.insertId,
       name: file.name,
       url: uploadUrl.filename,
       size: file.size,
       created_at: new Date().toISOString()
     }
-
-    await trpc.image_bed.addImage.mutate({
-      name: file.name,
-      filename: uploadUrl.filename,
-      remark: ''
-    })
 
     await loadImages(true)
     setFeedback('图片上传成功，已插入当前内容', 'success')

@@ -208,7 +208,7 @@ export default router({
             }
             const currentCheck = await verifyPassword(input.currentPassword, user.password);
             if (!currentCheck.valid) {
-                throw new TRPCError({ code: 'UNAUTHORIZED', message: '当前密码不正确' });
+                throw new TRPCError({ code: 'BAD_REQUEST', message: '当前密码不正确' });
             }
             newPassword = await hashPassword(input.password!);
         }

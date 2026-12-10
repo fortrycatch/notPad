@@ -11,6 +11,15 @@
       <v-divider />
 
       <v-card-text class="setting-body">
+        <v-alert
+          v-if="!canEditColor"
+          type="info"
+          variant="tonal"
+          density="compact"
+        >
+          仅群组所有者或管理员可修改当前群组主题色
+        </v-alert>
+
         <div class="color-presets">
           <v-tooltip
             v-for="preset in presets"
@@ -26,6 +35,7 @@
                 :class="{ 'color-swatch--active': selectedColor === preset.value }"
                 :style="{ backgroundColor: preset.value }"
                 :aria-label="preset.label"
+                :disabled="!canEditColor"
                 @click="pickColor(preset.value)"
               />
             </template>
@@ -41,6 +51,7 @@
             density="comfortable"
             hide-details
             maxlength="7"
+            :disabled="!canEditColor"
             @keydown.enter="applyCustom"
           >
             <template #prepend-inner>
@@ -50,7 +61,7 @@
           <v-btn
             color="primary"
             variant="flat"
-            :disabled="!validCustom"
+            :disabled="!canEditColor || !validCustom"
             @click="applyCustom"
           >
             应用
@@ -63,7 +74,7 @@
           <span class="current-name">{{ currentPresetName }}</span>
           <code class="current-hex">{{ selectedColor }}</code>
           <v-btn
-            v-if="selectedColor !== DEFAULT_PRIMARY"
+            v-if="canEditColor && selectedColor !== DEFAULT_PRIMARY"
             variant="text"
             size="small"
             @click="resetColor"
@@ -74,14 +85,14 @@
       </v-card-text>
     </v-card>
 
-    <v-snackbar v-model="snackbar" :timeout="2000" color="primary">
+    <v-snackbar v-model="snackbar" :timeout="2500" :color="snackbarColor">
       {{ snackbarText }}
     </v-snackbar>
   </v-container>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useMainStore } from '../../store/mainStore'
 import { server } from '../../server'
 
@@ -105,8 +116,17 @@ const selectedColor = ref(mainStore.primaryColor || DEFAULT_PRIMARY)
 const customInput = ref('')
 const snackbar = ref(false)
 const snackbarText = ref('')
+const snackbarColor = ref('primary')
+
+watch(
+  () => mainStore.primaryColor,
+  (color) => {
+    selectedColor.value = color || DEFAULT_PRIMARY
+  }
+)
 
 const isGroup = computed(() => mainStore.isGroupContext)
+const canEditColor = computed(() => !isGroup.value || ['owner', 'admin'].includes(mainStore.activeGroup?.role ?? ''))
 const scopeLabel = computed(() => isGroup.value ? `群组「${mainStore.activeGroup?.name}」` : '个人')
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/
@@ -121,26 +141,34 @@ const currentPresetName = computed(() => {
   return '自定义'
 })
 
-const toast = (msg: string) => {
+const toast = (msg: string, color = 'primary') => {
   snackbarText.value = msg
+  snackbarColor.value = color
   snackbar.value = true
 }
 
 async function saveColor(color: string) {
+  if (!canEditColor.value) return
+  const prev = selectedColor.value
   selectedColor.value = color
-  if (isGroup.value) {
-    await server.group.updateMeta.mutate({ groupId: mainStore.activeGroupId!, meta: { primaryColor: color } })
-    const groups = await server.group.list.query()
-    mainStore.setGroups(groups.map(g => ({
-      id: g.id, name: g.name, role: g.role,
-      avatar: (g as any).meta?.avatar,
-      primaryColor: (g as any).meta?.primaryColor,
-    })))
-  } else {
-    await server.auth.updateMeta.mutate({ primaryColor: color })
-    mainStore.setUserPrimaryColor(color)
+  try {
+    if (isGroup.value) {
+      await server.group.updateMeta.mutate({ groupId: mainStore.activeGroupId!, meta: { primaryColor: color } })
+      const groups = await server.group.list.query()
+      mainStore.setGroups(groups.map(g => ({
+        id: g.id, name: g.name, role: g.role,
+        avatar: (g as any).meta?.avatar,
+        primaryColor: (g as any).meta?.primaryColor,
+      })))
+    } else {
+      await server.auth.updateMeta.mutate({ primaryColor: color })
+      mainStore.setUserPrimaryColor(color)
+    }
+    toast('主题色已更新')
+  } catch (err: any) {
+    selectedColor.value = prev
+    toast(err?.message || '主题色更新失败', 'error')
   }
-  toast('主题色已更新')
 }
 
 const pickColor = (color: string) => {
@@ -148,26 +176,33 @@ const pickColor = (color: string) => {
 }
 
 const applyCustom = () => {
-  if (!validCustom.value) return
+  if (!validCustom.value || !canEditColor.value) return
   void saveColor(validCustom.value)
   customInput.value = ''
 }
 
 async function resetColor() {
+  if (!canEditColor.value) return
+  const prev = selectedColor.value
   selectedColor.value = DEFAULT_PRIMARY
-  if (isGroup.value) {
-    await server.group.updateMeta.mutate({ groupId: mainStore.activeGroupId!, meta: { primaryColor: '' } })
-    const groups = await server.group.list.query()
-    mainStore.setGroups(groups.map(g => ({
-      id: g.id, name: g.name, role: g.role,
-      avatar: (g as any).meta?.avatar,
-      primaryColor: (g as any).meta?.primaryColor,
-    })))
-  } else {
-    await server.auth.updateMeta.mutate({ primaryColor: '' })
-    mainStore.setUserPrimaryColor('')
+  try {
+    if (isGroup.value) {
+      await server.group.updateMeta.mutate({ groupId: mainStore.activeGroupId!, meta: { primaryColor: '' } })
+      const groups = await server.group.list.query()
+      mainStore.setGroups(groups.map(g => ({
+        id: g.id, name: g.name, role: g.role,
+        avatar: (g as any).meta?.avatar,
+        primaryColor: (g as any).meta?.primaryColor,
+      })))
+    } else {
+      await server.auth.updateMeta.mutate({ primaryColor: '' })
+      mainStore.setUserPrimaryColor('')
+    }
+    toast('已恢复默认主题色')
+  } catch (err: any) {
+    selectedColor.value = prev
+    toast(err?.message || '恢复默认主题色失败', 'error')
   }
-  toast('已恢复默认主题色')
 }
 </script>
 
@@ -194,8 +229,13 @@ async function resetColor() {
   outline-offset: 2px;
 }
 
-.color-swatch:hover {
+.color-swatch:hover:not(:disabled) {
   transform: scale(1.06);
+}
+
+.color-swatch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .color-swatch--active {

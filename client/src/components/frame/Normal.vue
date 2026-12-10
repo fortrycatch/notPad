@@ -12,20 +12,23 @@
         <v-main class="v-main-flex">
             <div class="main">
                 <slot />
-                <router-view v-slot="{ Component }">
+                <div v-if="!mainStore.authReady" class="d-flex align-center justify-center flex-grow-1 py-12">
+                    <v-progress-circular indeterminate color="primary" size="40" />
+                </div>
+                <router-view v-else-if="mainStore.authenticated" v-slot="{ Component }">
                     <!-- <transition name="slide-fade" mode="out-in"> -->
                         <component :is="Component" />
                     <!-- </transition> -->
                 </router-view>
             </div>
         </v-main>
-        <Auth v-if="!mainStore.authenticated" />
+        <Auth v-if="mainStore.authReady && !mainStore.authenticated" />
     </v-app>
 
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, onUnmounted } from 'vue';
 import Auth from '../compose/Auth.vue';
 import { useMainStore } from '../../store/mainStore';
 const mainStore = useMainStore();
@@ -35,11 +38,15 @@ defineProps<{
     title: string;
 }>();
 const isMobile = ref(false);
-onMounted(() => {
+const handleResize = () => {
     isMobile.value = window.innerWidth < 1000;
-    addEventListener('resize', () => {
-        isMobile.value = window.innerWidth < 1000;
-    });
+};
+onMounted(() => {
+    handleResize();
+    window.addEventListener('resize', handleResize);
+});
+onUnmounted(() => {
+    window.removeEventListener('resize', handleResize);
 });
 </script>
 

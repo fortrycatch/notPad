@@ -55,15 +55,22 @@ async function loadPublicConfig() {
 	} catch { /* noop */ }
 }
 
+let skipNextAuthWatch = false;
+
 onMounted(async () => {
 	void loadPublicConfig();
 	try {
+		if (!mainStore.token) {
+			mainStore.authenticated = false;
+			return;
+		}
 		const result = await server.auth.verifyToken.query(mainStore.token);
 		if (!result.ok) {
-			mainStore.authenticated = false;
+			mainStore.handleUnauthorized();
 		} else {
-			mainStore.authenticated = true;
 			await Promise.all([loadGroups(), loadUserProfile()]);
+			skipNextAuthWatch = true;
+			mainStore.authenticated = true;
 		}
 	} catch {
 		mainStore.authenticated = false;
@@ -73,7 +80,12 @@ onMounted(async () => {
 });
 
 watch(() => mainStore.authenticated, (val) => {
-	if (val) { loadGroups(); loadUserProfile(); }
+	if (!val) return;
+	if (skipNextAuthWatch) {
+		skipNextAuthWatch = false;
+		return;
+	}
+	void Promise.all([loadGroups(), loadUserProfile()]);
 });
 </script>
 

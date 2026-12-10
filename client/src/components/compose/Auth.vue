@@ -168,9 +168,7 @@ const login = async () => {
         });
         if (res.success && res.token) {
             const mainStore = useMainStore();
-            mainStore.authenticated = true;
-            mainStore.token = res.token;
-            localStorage.setItem("token", res.token);
+            mainStore.setAuthToken(res.token);
             showSnackbar('登录成功', 'success');
             if (reloadIfNotHome()) return;
         } else {
@@ -230,9 +228,7 @@ const register = async () => {
         });
         if (res.success && 'token' in res && res.token) {
             const mainStore = useMainStore();
-            mainStore.authenticated = true;
-            mainStore.token = res.token;
-            localStorage.setItem("token", res.token);
+            mainStore.setAuthToken(res.token);
             if (reloadIfNotHome()) return;
             const message = 'message' in res ? res.message : '注册成功';
             showSnackbar(message, 'success');

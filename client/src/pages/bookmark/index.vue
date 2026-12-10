@@ -726,8 +726,17 @@ watch(search, () => {
   searchTimer = window.setTimeout(() => fetchList(), 400)
 })
 
+let skipActiveTagWatch = false
+let lastWorkspaceId = mainStore.activeGroupId
+
 watch(sortKey, () => fetchList())
-watch(activeTagId, () => fetchList())
+watch(activeTagId, () => {
+  if (skipActiveTagWatch) {
+    skipActiveTagWatch = false
+    return
+  }
+  fetchList()
+})
 watch(typeFilter, () => fetchList())
 
 watch(() => addForm.value.url, (url) => {
@@ -745,19 +754,18 @@ watch(showAddDialog, (open) => {
   }
 })
 
-watch(
-  () => mainStore.authenticated,
-  (authed) => {
-    if (authed) {
-      loadTags()
-      fetchList()
-    }
-  }
-)
-
 watch(() => mainStore.refreshTrigger, () => {
-  loadTags()
-  fetchList()
+  const workspaceChanged = mainStore.activeGroupId !== lastWorkspaceId
+  lastWorkspaceId = mainStore.activeGroupId
+  if (workspaceChanged) {
+    if (activeTagId.value !== null) {
+      skipActiveTagWatch = true
+      activeTagId.value = null
+    }
+    bookmarkTagsMap.value = {}
+  }
+  void loadTags()
+  void fetchList()
 })
 
 onMounted(() => {

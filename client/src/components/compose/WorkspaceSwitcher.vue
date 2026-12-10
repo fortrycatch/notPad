@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useMainStore } from '../../store/mainStore';
 import { server } from '../../server';
 import { userProfileDisplayTick } from '../../utils/userProfileSync';
@@ -21,15 +21,16 @@ async function loadDisplayProfile() {
 	} catch { /* noop */ }
 }
 
-onMounted(loadDisplayProfile);
 watch(() => mainStore.authenticated, (ok) => {
-	if (ok) loadDisplayProfile();
+	if (ok) void loadDisplayProfile();
 	else {
 		userDisplayName.value = '';
 		userAvatarUrl.value = '';
 	}
+}, { immediate: true });
+watch(userProfileDisplayTick, () => {
+	if (mainStore.authenticated) void loadDisplayProfile();
 });
-watch(userProfileDisplayTick, loadDisplayProfile);
 
 const workspaceTitle = computed(() => {
 	if (mainStore.activeGroup) return mainStore.activeGroup.name;

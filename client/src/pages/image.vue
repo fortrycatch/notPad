@@ -464,11 +464,18 @@ async function loadMore() {
   }
 }
 
+let skipActiveTagWatch = false
+let lastWorkspaceId = mainStore.activeGroupId
+
 watch(sortKey, () => {
   getList()
 })
 
 watch(activeTagId, () => {
+  if (skipActiveTagWatch) {
+    skipActiveTagWatch = false
+    return
+  }
   getList()
 })
 
@@ -509,8 +516,14 @@ const handleScroll = () => {
 }
 
 watch(() => mainStore.refreshTrigger, () => {
-  loadTags()
-  getList()
+  const workspaceChanged = mainStore.activeGroupId !== lastWorkspaceId
+  lastWorkspaceId = mainStore.activeGroupId
+  if (workspaceChanged && activeTagId.value !== null) {
+    skipActiveTagWatch = true
+    activeTagId.value = null
+  }
+  void loadTags()
+  void getList()
 })
 
 onMounted(() => {

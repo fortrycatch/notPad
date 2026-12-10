@@ -25,6 +25,8 @@ const messages = ref<ChatMsg[]>([]);
 const loading = ref(true);
 const sending = ref(false);
 const draft = ref('');
+const snackError = ref(false);
+const snackErrorText = ref('');
 const listEl = ref<HTMLElement | null>(null);
 let es: EventSource | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -59,11 +61,17 @@ async function scrollBottom() {
 
 async function load() {
   const gid = groupId.value;
-  if (!gid) return;
+  if (!gid) {
+    messages.value = [];
+    return;
+  }
   loading.value = true;
   try {
     messages.value = await server.groupChat.list.query({ groupId: gid, limit: 80 });
     await scrollBottom();
+  } catch (err: any) {
+    snackErrorText.value = err?.message || '加载聊天记录失败';
+    snackError.value = true;
   } finally {
     loading.value = false;
   }
@@ -127,6 +135,12 @@ async function connectEs() {
   }
 }
 
+function handleEnter(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  void send();
+}
+
 async function send() {
   const gid = groupId.value;
   const t = draft.value.trim();
@@ -136,13 +150,22 @@ async function send() {
     const msg = await server.groupChat.send.mutate({ groupId: gid, content: t });
     draft.value = '';
     mergeIncoming(msg);
+  } catch (err: any) {
+    snackErrorText.value = err?.message || '发送消息失败';
+    snackError.value = true;
   } finally {
     sending.value = false;
   }
 }
 
-watch(groupId, () => {
+watch(groupId, (gid) => {
   reconnectAttempt = 0;
+  if (!gid) {
+    closeEs();
+    messages.value = [];
+    router.replace('/group');
+    return;
+  }
   void load();
   void connectEs();
 });
@@ -210,7 +233,7 @@ onUnmounted(() => {
         :placeholder="canPost ? '输入消息' : '只读成员无法发言'"
         class="composer-input flex-grow-1"
         :disabled="sending || !canPost"
-        @keydown.enter.exact.prevent="send"
+        @keydown.enter.exact="handleEnter"
       />
       <v-btn
         icon="mdi-send"
@@ -223,6 +246,10 @@ onUnmounted(() => {
         @click="send"
       />
     </footer>
+
+    <v-snackbar v-model="snackError" color="error" :timeout="3000">
+      {{ snackErrorText }}
+    </v-snackbar>
   </div>
 </template>
 

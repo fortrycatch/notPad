@@ -12,7 +12,7 @@ export interface GroupInfo {
 
 export const useMainStore = defineStore("main", {
     state: () => ({
-        authenticated: true,
+        authenticated: false,
         authReady: false,
         token: localStorage.getItem("token") || "",
         darkMode: localStorage.getItem("darkMode") !== "false",
@@ -37,6 +37,22 @@ export const useMainStore = defineStore("main", {
     actions: {
         triggerRefresh() {
             this.refreshTrigger++
+        },
+        setAuthToken(token: string) {
+            this.token = token;
+            localStorage.setItem("token", token);
+            this.authenticated = true;
+            this.authReady = true;
+        },
+        handleUnauthorized() {
+            this.authenticated = false;
+            this.token = "";
+            localStorage.removeItem("token");
+            this.activeGroupId = null;
+            localStorage.removeItem("activeGroupId");
+            this.groups = [];
+            this.userAvatar = "";
+            this.userPrimaryColor = "";
         },
         setDarkMode(value: boolean) {
             this.darkMode = value;
@@ -77,6 +93,9 @@ export const useMainStore = defineStore("main", {
             const saved = localStorage.getItem("activeGroupId");
             if (saved && this.groups.find(g => g.id === saved)) {
                 this.activeGroupId = saved;
+            } else if (saved) {
+                localStorage.removeItem("activeGroupId");
+                this.activeGroupId = null;
             }
         },
     }

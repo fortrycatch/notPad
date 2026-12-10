@@ -231,7 +231,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { server } from '../../server';
 import { useMainStore } from '../../store/mainStore';
@@ -242,7 +242,7 @@ import { withOssImageResize } from '../../utils/assetUrl';
 const route = useRoute();
 const router = useRouter();
 const mainStore = useMainStore();
-const groupId = route.params.id as string;
+const groupId = computed(() => route.params.id as string);
 
 type MemberItem = {
   user_id: string; role: string; user_name?: string; user_email?: string; user_meta?: Record<string, unknown>;
@@ -306,13 +306,13 @@ function msg(text: string, color = 'success') {
 }
 
 function switchTo() {
-  mainStore.switchGroup(groupId);
+  mainStore.switchGroup(groupId.value);
   msg('已切换到该群组空间');
 }
 
 async function saveAvatar(url: string) {
   try {
-    await server.group.updateMeta.mutate({ groupId, meta: { avatar: url } });
+    await server.group.updateMeta.mutate({ groupId: groupId.value, meta: { avatar: url } });
     if (group.value) group.value.meta = { ...group.value.meta, avatar: url };
     const groups = await server.group.list.query();
     mainStore.setGroups(groups.map(g => ({ id: g.id, name: g.name, role: g.role, avatar: (g as any).meta?.avatar, primaryColor: (g as any).meta?.primaryColor })));
@@ -323,11 +323,13 @@ async function saveAvatar(url: string) {
 }
 
 async function load() {
+  const gid = groupId.value;
+  if (!gid) return;
   loading.value = true;
   try {
     const [g, m] = await Promise.all([
-      server.group.getById.query(groupId),
-      server.group.listMembers.query(groupId),
+      server.group.getById.query(gid),
+      server.group.listMembers.query(gid),
     ]);
     group.value = { ...(g as any) };
     members.value = m as MemberItem[];
@@ -344,7 +346,7 @@ async function load() {
 async function saveInfo() {
   saving.value = true;
   try {
-    await server.group.update.mutate({ groupId, name: editName.value, description: editDesc.value });
+    await server.group.update.mutate({ groupId: groupId.value, name: editName.value, description: editDesc.value });
     msg('已保存');
     group.value = { ...group.value!, name: editName.value, description: editDesc.value };
     const groups = await server.group.list.query();
@@ -361,7 +363,7 @@ async function inviteUser() {
   inviting.value = true;
   try {
     await server.group.inviteUser.mutate({
-      groupId, userId: inviteUserId.value.trim(), role: inviteRole.value as any,
+      groupId: groupId.value, userId: inviteUserId.value.trim(), role: inviteRole.value as any,
     });
     msg('邀请已发送');
     inviteUserId.value = '';
@@ -376,7 +378,7 @@ async function generateLink() {
   generatingLink.value = true;
   try {
     const inv = await server.group.createInviteLink.mutate({
-      groupId, role: inviteRole.value as any, expiresInHours: 72,
+      groupId: groupId.value, role: inviteRole.value as any, expiresInHours: 72,
     });
     inviteLink.value = inv.invite_code ?? '';
     await loadInviteCodes();
@@ -402,7 +404,7 @@ function codeStatusLabel(c: any): string {
 async function loadInviteCodes() {
   codesLoading.value = true;
   try {
-    inviteCodes.value = await server.group.listInviteCodes.query(groupId);
+    inviteCodes.value = await server.group.listInviteCodes.query(groupId.value);
   } catch { /* noop */ } finally {
     codesLoading.value = false;
   }
@@ -420,7 +422,7 @@ async function revokeCode(id: string) {
 
 async function changeRole(userId: string, role: string) {
   try {
-    await server.group.updateMemberRole.mutate({ groupId, userId, role: role as any });
+    await server.group.updateMemberRole.mutate({ groupId: groupId.value, userId, role: role as any });
     msg('角色已更新');
     await load();
   } catch (e: any) {
@@ -430,7 +432,7 @@ async function changeRole(userId: string, role: string) {
 
 async function removeMember(userId: string) {
   try {
-    await server.group.removeMember.mutate({ groupId, userId });
+    await server.group.removeMember.mutate({ groupId: groupId.value, userId });
     msg('成员已移除');
     await load();
   } catch (e: any) {
@@ -439,10 +441,12 @@ async function removeMember(userId: string) {
 }
 
 async function deleteGroup() {
+  const gid = groupId.value;
   deleting.value = true;
   try {
-    await server.group.delete.mutate(groupId);
-    if (mainStore.activeGroupId === groupId) mainStore.switchGroup(null);
+    await server.group.delete.mutate(gid);
+    mainStore.setGroups(mainStore.groups.filter(g => g.id !== gid));
+    if (mainStore.activeGroupId === gid) mainStore.switchGroup(null);
     msg('群组已删除');
     router.push('/group');
   } catch (e: any) {
@@ -451,6 +455,10 @@ async function deleteGroup() {
     deleting.value = false;
   }
 }
+
+watch(groupId, () => {
+  void load();
+});
 
 onMounted(load);
 </script>

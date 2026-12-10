@@ -535,7 +535,14 @@ const formatDate = (dateString: string | Date) => {
   return date.toLocaleDateString('zh-CN')
 }
 
+let skipActiveTagWatch = false
+let lastWorkspaceId = mainStore.activeGroupId
+
 watch(activeTagId, () => {
+  if (skipActiveTagWatch) {
+    skipActiveTagWatch = false
+    return
+  }
   refreshNotes()
 })
 
@@ -543,7 +550,17 @@ watch(
   () => [mainStore.authenticated, mainStore.refreshTrigger, route.path],
   ([authenticated, , path]) => {
     if (authenticated && path === '/notes') {
-      refreshNotes()
+      const workspaceChanged = mainStore.activeGroupId !== lastWorkspaceId
+      lastWorkspaceId = mainStore.activeGroupId
+      if (workspaceChanged) {
+        if (activeTagId.value !== null) {
+          skipActiveTagWatch = true
+          activeTagId.value = null
+        }
+        noteTagsMap.value = {}
+        void loadTags()
+      }
+      void refreshNotes()
     }
   },
   { immediate: false }

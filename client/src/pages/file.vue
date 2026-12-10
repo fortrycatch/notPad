@@ -691,7 +691,15 @@ const handleScroll = () => {
   }, 200)
 }
 
-watch(() => mainStore.refreshTrigger, () => {
+let lastWorkspaceId = mainStore.activeGroupId
+
+watch(() => mainStore.refreshTrigger, async () => {
+  const workspaceChanged = mainStore.activeGroupId !== lastWorkspaceId
+  lastWorkspaceId = mainStore.activeGroupId
+  if (workspaceChanged && currentFolderId.value !== null) {
+    await goToFolder(null)
+    return
+  }
   void getList()
 })
 

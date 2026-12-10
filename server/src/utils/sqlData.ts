@@ -5,6 +5,8 @@
 import { pool } from '../database.js'
 import type { RowDataPacket, ResultSetHeader } from 'mysql2'
 import crypto from 'node:crypto'
+import { hashPassword } from './password.js'
+import { getTokenTtlMs } from './configHelper.js'
 
 function parseMeta(raw: unknown): Record<string, unknown> {
   if (!raw) return {}
@@ -156,7 +158,11 @@ export const noteData = {
       `DELETE FROM notes WHERE id = ? AND ${ow.sql}`,
       [id, ...ow.params]
     )
-    return result.affectedRows > 0
+    if (result.affectedRows > 0) {
+      await pool.execute('DELETE FROM note_tag_map WHERE note_id = ?', [id])
+      return true
+    }
+    return false
   }
 }
 export interface User extends RowDataPacket {
@@ -219,7 +225,7 @@ export const userData = {
   },
   createUser: async (id:string, name: string, email: string, password: string): Promise<User | null> => {
     try {
-      const hashedPassword = crypto.createHash('sha256').update(password).update("yuanshen").digest('hex')
+      const hashedPassword = await hashPassword(password)
       const user = await userData.getUserById(id)
       if(user){
         throw new Error('用户已存在')
@@ -233,6 +239,12 @@ export const userData = {
       console.error('创建用户失败:', error)
       throw error
     }
+  },
+  updatePassword: async (id: string, hashedPassword: string): Promise<void> => {
+    await pool.execute<ResultSetHeader>(
+      'UPDATE users SET password = ? WHERE id = ?',
+      [hashedPassword, id]
+    )
   },
   /** 首次部署：若 users 表无任何用户，则创建默认账号（可用环境变量 DEFAULT_USER_ID / DEFAULT_USER_NAME / DEFAULT_USER_EMAIL / DEFAULT_USER_PASSWORD 覆盖） */
   ensureDefaultUserIfEmpty: async (): Promise<void> => {
@@ -314,17 +326,47 @@ export const tokenData = {
       throw error
     }
   },
-  verifyToken: async (token: string): Promise<{user_id:string,ok:boolean}> => {
+  verifyToken: async (token: string): Promise<{ user_id: string; ok: boolean; tokenHash: string }> => {
     try {
       const tokenHash = crypto.createHash('sha256').update(token).digest('hex')
       const [rows] = await pool.execute<Token[]>(
         'SELECT * FROM tokens WHERE token = ?',
         [tokenHash]
       )
-      return rows.length > 0 ? {user_id: rows[0].user_id, ok: true} : {user_id: '', ok: false}
+      if (rows.length === 0) {
+        return { user_id: '', ok: false, tokenHash: '' }
+      }
+      const row = rows[0]
+      const now = Date.now()
+      const ttlMs = getTokenTtlMs()
+      if (ttlMs > 0) {
+        const lastActive = new Date(row.used_at ?? row.created_at).getTime()
+        if (Number.isFinite(lastActive) && now - lastActive > ttlMs) {
+          await pool.execute('DELETE FROM tokens WHERE token = ?', [tokenHash]).catch(() => {})
+          return { user_id: '', ok: false, tokenHash: '' }
+        }
+      }
+      const lastUsed = row.used_at ? new Date(row.used_at).getTime() : 0
+      if (!lastUsed || now - lastUsed > 5 * 60_000) {
+        pool.execute('UPDATE tokens SET used_at = NOW() WHERE token = ?', [tokenHash]).catch(() => {})
+      }
+      return { user_id: row.user_id, ok: true, tokenHash }
     } catch (error) {
       console.error('验证token失败:', error)
-      return {user_id: '', ok: false}
+      return { user_id: '', ok: false, tokenHash: '' }
+    }
+  },
+  deleteOtherTokens: async (userId: string, keepTokenHash: string | null): Promise<void> => {
+    if (keepTokenHash) {
+      await pool.execute<ResultSetHeader>(
+        'DELETE FROM tokens WHERE user_id = ? AND token <> ?',
+        [userId, keepTokenHash]
+      )
+    } else {
+      await pool.execute<ResultSetHeader>(
+        'DELETE FROM tokens WHERE user_id = ?',
+        [userId]
+      )
     }
   },
   deleteToken: async (token: string): Promise<boolean> => {
@@ -382,6 +424,14 @@ export const tokenData = {
   }
 }
 export const imageData = {
+  getById: async (id: number, userId: string, groupId: string | null = null): Promise<Image | null> => {
+    const ow = ownerWhere(userId, groupId)
+    const [rows] = await pool.execute<Image[]>(
+      `SELECT * FROM images WHERE id = ? AND ${ow.sql}`,
+      [id, ...ow.params]
+    )
+    return rows[0] ?? null
+  },
   getImageList: async (userId: string, groupId: string | null, offset: number, sort: 'time' | 'time_desc' | 'name' = 'time_desc', search: string = '', tagId: number | null = null): Promise<Image[]> => {
     const sortMap: Record<string, string> = {
       'time': 'i.created_at',
@@ -437,6 +487,14 @@ export interface ImageTag extends RowDataPacket {
 }
 
 export const imageTagData = {
+  getById: async (id: number, userId: string, groupId: string | null = null): Promise<ImageTag | null> => {
+    const ow = ownerWhere(userId, groupId)
+    const [rows] = await pool.execute<ImageTag[]>(
+      `SELECT * FROM image_tags WHERE id = ? AND ${ow.sql}`,
+      [id, ...ow.params]
+    )
+    return rows[0] ?? null
+  },
   list: async (userId: string, groupId: string | null = null): Promise<ImageTag[]> => {
     const ow = ownerWhere(userId, groupId)
     const [rows] = await pool.execute<ImageTag[]>(
@@ -474,13 +532,16 @@ export const imageTagData = {
     }
   },
   remove: async (id: number, userId: string, groupId: string | null = null): Promise<boolean> => {
-    await pool.execute('DELETE FROM image_tag_map WHERE tag_id = ?', [id])
     const ow = ownerWhere(userId, groupId)
     const [result] = await pool.execute<ResultSetHeader>(
       `DELETE FROM image_tags WHERE id = ? AND ${ow.sql}`,
       [id, ...ow.params]
     )
-    return result.affectedRows > 0
+    if (result.affectedRows > 0) {
+      await pool.execute('DELETE FROM image_tag_map WHERE tag_id = ?', [id])
+      return true
+    }
+    return false
   },
   getTagsForImage: async (imageId: number): Promise<ImageTag[]> => {
     const [rows] = await pool.execute<ImageTag[]>(
@@ -519,6 +580,14 @@ export interface NoteTag extends RowDataPacket {
 }
 
 export const noteTagData = {
+  getById: async (id: number, userId: string, groupId: string | null = null): Promise<NoteTag | null> => {
+    const ow = ownerWhere(userId, groupId)
+    const [rows] = await pool.execute<NoteTag[]>(
+      `SELECT * FROM note_tags WHERE id = ? AND ${ow.sql}`,
+      [id, ...ow.params]
+    )
+    return rows[0] ?? null
+  },
   list: async (userId: string, groupId: string | null = null): Promise<NoteTag[]> => {
     const ow = ownerWhere(userId, groupId)
     const [rows] = await pool.execute<NoteTag[]>(
@@ -556,13 +625,16 @@ export const noteTagData = {
     }
   },
   remove: async (id: number, userId: string, groupId: string | null = null): Promise<boolean> => {
-    await pool.execute('DELETE FROM note_tag_map WHERE tag_id = ?', [id])
     const ow = ownerWhere(userId, groupId)
     const [result] = await pool.execute<ResultSetHeader>(
       `DELETE FROM note_tags WHERE id = ? AND ${ow.sql}`,
       [id, ...ow.params]
     )
-    return result.affectedRows > 0
+    if (result.affectedRows > 0) {
+      await pool.execute('DELETE FROM note_tag_map WHERE tag_id = ?', [id])
+      return true
+    }
+    return false
   },
   getTagsForNote: async (noteId: string): Promise<NoteTag[]> => {
     const [rows] = await pool.execute<NoteTag[]>(
@@ -847,9 +919,10 @@ export const bookmarkData = {
     groupId: string | null = null,
     content: string | null = null
   ): Promise<Bookmark> => {
+    const scopeKey = ownerScopeKey(userId, groupId)
     const [result] = await pool.execute<ResultSetHeader>(
-      'INSERT INTO bookmarks (type, title, description, content, url, ref_id, user_id, group_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [type, title, description, content, url, refId, userId, groupId]
+      'INSERT INTO bookmarks (type, title, description, content, url, ref_id, user_id, group_id, scope_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [type, title, description, content, url, refId, userId, groupId, scopeKey]
     )
     const [rows] = await pool.execute<Bookmark[]>(
       'SELECT * FROM bookmarks WHERE id = ?',
@@ -866,13 +939,16 @@ export const bookmarkData = {
     return rows[0] ?? null
   },
   remove: async (id: number, userId: string, groupId: string | null = null): Promise<boolean> => {
-    await pool.execute('DELETE FROM bookmark_tag_map WHERE bookmark_id = ?', [id])
     const ow = ownerWhere(userId, groupId)
     const [result] = await pool.execute<ResultSetHeader>(
       `DELETE FROM bookmarks WHERE id = ? AND ${ow.sql}`,
       [id, ...ow.params]
     )
-    return result.affectedRows > 0
+    if (result.affectedRows > 0) {
+      await pool.execute('DELETE FROM bookmark_tag_map WHERE bookmark_id = ?', [id])
+      return true
+    }
+    return false
   },
   findByRef: async (userId: string, groupId: string | null, type: string, refId: string): Promise<Bookmark | null> => {
     const ow = ownerWhere(userId, groupId)
@@ -900,6 +976,24 @@ export interface BookmarkTag extends RowDataPacket {
 }
 
 export const bookmarkTagData = {
+  getById: async (id: number, userId: string, groupId: string | null = null): Promise<BookmarkTag | null> => {
+    const ow = ownerWhere(userId, groupId)
+    const [rows] = await pool.execute<BookmarkTag[]>(
+      `SELECT * FROM bookmark_tags WHERE id = ? AND ${ow.sql}`,
+      [id, ...ow.params]
+    )
+    return rows[0] ?? null
+  },
+  getByIds: async (ids: number[], userId: string, groupId: string | null = null): Promise<BookmarkTag[]> => {
+    if (ids.length === 0) return []
+    const ow = ownerWhere(userId, groupId)
+    const placeholders = ids.map(() => '?').join(',')
+    const [rows] = await pool.execute<BookmarkTag[]>(
+      `SELECT * FROM bookmark_tags WHERE id IN (${placeholders}) AND ${ow.sql}`,
+      [...ids, ...ow.params]
+    )
+    return rows
+  },
   list: async (userId: string, groupId: string | null = null): Promise<BookmarkTag[]> => {
     const ow = ownerWhere(userId, groupId)
     const [rows] = await pool.execute<BookmarkTag[]>(
@@ -937,13 +1031,16 @@ export const bookmarkTagData = {
     }
   },
   remove: async (id: number, userId: string, groupId: string | null = null): Promise<boolean> => {
-    await pool.execute('DELETE FROM bookmark_tag_map WHERE tag_id = ?', [id])
     const ow = ownerWhere(userId, groupId)
     const [result] = await pool.execute<ResultSetHeader>(
       `DELETE FROM bookmark_tags WHERE id = ? AND ${ow.sql}`,
       [id, ...ow.params]
     )
-    return result.affectedRows > 0
+    if (result.affectedRows > 0) {
+      await pool.execute('DELETE FROM bookmark_tag_map WHERE tag_id = ?', [id])
+      return true
+    }
+    return false
   },
   getTagsForBookmark: async (bookmarkId: number): Promise<BookmarkTag[]> => {
     const [rows] = await pool.execute<BookmarkTag[]>(
@@ -1239,6 +1336,26 @@ export const groupMemberData = {
     )
     return result.affectedRows > 0
   },
+  transferOwnership: async (groupId: string, currentOwnerId: string, newOwnerId: string): Promise<void> => {
+    const connection = await pool.getConnection()
+    try {
+      await connection.beginTransaction()
+      await connection.execute<ResultSetHeader>(
+        'UPDATE group_members SET role = ? WHERE group_id = ? AND user_id = ?',
+        ['owner', groupId, newOwnerId]
+      )
+      await connection.execute<ResultSetHeader>(
+        'UPDATE group_members SET role = ? WHERE group_id = ? AND user_id = ?',
+        ['admin', groupId, currentOwnerId]
+      )
+      await connection.commit()
+    } catch (error) {
+      await connection.rollback()
+      throw error
+    } finally {
+      connection.release()
+    }
+  },
 }
 
 export interface GroupChatMessageRow extends RowDataPacket {
@@ -1344,6 +1461,13 @@ export const groupInviteData = {
     const [rows] = await pool.execute<GroupInvite[]>(
       'SELECT * FROM group_invites WHERE group_id = ? AND invited_user_id = ? AND used_at IS NULL',
       [groupId, userId]
+    )
+    return rows[0] ?? null
+  },
+  getDirectInviteById: async (id: string, userId: string): Promise<GroupInvite | null> => {
+    const [rows] = await pool.execute<GroupInvite[]>(
+      'SELECT * FROM group_invites WHERE id = ? AND invited_user_id = ? AND used_at IS NULL',
+      [id, userId]
     )
     return rows[0] ?? null
   },

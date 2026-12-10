@@ -175,7 +175,7 @@
                     {{ m.user_email || '' }}
                   </v-list-item-subtitle>
                   <template #append>
-                    <div v-if="isAdmin && m.role !== 'owner'" class="d-flex align-center">
+                    <div v-if="canManageMember(m)" class="d-flex align-center">
                       <v-menu>
                         <template #activator="{ props }">
                           <v-btn v-bind="props" icon="mdi-account-cog" variant="text" size="small" />
@@ -266,15 +266,27 @@ const snack = reactive({ show: false, text: '', color: 'success' });
 const avatarPicker = ref(false);
 const groupAvatar = computed(() => (group.value?.meta?.avatar as string) || '');
 
-const assignableRoles = [
-  { title: '管理员', value: 'admin' },
-  { title: '编辑者', value: 'editor' },
-  { title: '只读', value: 'viewer' },
-];
-
+const roleOrder: Record<string, number> = { owner: 0, admin: 1, editor: 2, viewer: 3 };
 const isOwner = computed(() => group.value?.role === 'owner');
 const isAdmin = computed(() => ['owner', 'admin'].includes(group.value?.role ?? ''));
 const canEdit = computed(() => isAdmin.value);
+
+const assignableRoles = computed(() => {
+  const roles = [
+    { title: '编辑者', value: 'editor' },
+    { title: '只读', value: 'viewer' },
+  ];
+  if (isOwner.value) {
+    roles.unshift({ title: '管理员', value: 'admin' });
+  }
+  return roles;
+});
+
+function canManageMember(m: MemberItem): boolean {
+  const myRole = group.value?.role;
+  if (!myRole || !isAdmin.value) return false;
+  return (roleOrder[myRole] ?? 99) < (roleOrder[m.role] ?? 99);
+}
 
 function memberAvatar(m: MemberItem): string {
   if (!m.user_meta) return '';

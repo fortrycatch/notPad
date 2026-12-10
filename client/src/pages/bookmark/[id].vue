@@ -34,12 +34,12 @@
 
         <div class="bookmark-topbar-actions">
           <v-btn
-            v-if="bookmark.url"
+            v-if="safeBookmarkUrl"
             variant="text"
             density="comfortable"
             prepend-icon="mdi-open-in-new"
             title="打开链接"
-            @click="openExternalUrl(bookmark.url)"
+            @click="openExternalUrl(safeBookmarkUrl)"
           >
             <span class="bookmark-topbar-btn-label">打开链接</span>
           </v-btn>
@@ -75,15 +75,15 @@
 
         <h1 class="bookmark-title">{{ bookmark.title }}</h1>
 
-        <div v-if="bookmark.url" class="bookmark-source-url">
+        <div v-if="safeBookmarkUrl" class="bookmark-source-url">
           <v-icon size="14" class="mr-1">mdi-link-variant</v-icon>
           <a
-            :href="bookmark.url"
+            :href="safeBookmarkUrl"
             target="_blank"
             rel="noopener noreferrer"
             class="bookmark-source-link"
           >
-            {{ bookmark.url }}
+            {{ safeBookmarkUrl }}
           </a>
         </div>
 
@@ -127,6 +127,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { server } from '../../server'
 import { formatDate } from '../../utils/format'
+import { sanitizeSafeUrl } from '../../utils/url'
 
 interface BookmarkDetail {
   id: number
@@ -196,8 +197,12 @@ const renderedHtml = computed(() => {
 })
 
 
+const safeBookmarkUrl = computed(() => sanitizeSafeUrl(bookmark.value?.url, false))
+
 const openExternalUrl = (url: string) => {
-  window.open(url, '_blank', 'noopener,noreferrer')
+  const safe = sanitizeSafeUrl(url, false)
+  if (!safe) return
+  window.open(safe, '_blank', 'noopener,noreferrer')
 }
 
 const goBack = () => {

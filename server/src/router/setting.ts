@@ -1,4 +1,4 @@
-import { router, needAuth } from '../trpc/trpc.js';
+import { router, needAuth, needWorkspace } from '../trpc/trpc.js';
 import { z } from 'zod';
 import { settingData, usageStatsData } from '../utils/sqlData.js';
 
@@ -17,10 +17,10 @@ export default router({
         .mutation(async ({ ctx, input }) => {
             return { success: await settingData.remove(ctx.user_id!, input.key) }
         }),
-    getUsageStats: needAuth.query(async ({ ctx }) => {
+    getUsageStats: needWorkspace.query(async ({ ctx }) => {
         return await usageStatsData.get(ctx.user_id!, ctx.group_id)
     }),
-    recalculateStats: needAuth.mutation(async ({ ctx }) => {
+    recalculateStats: needWorkspace.mutation(async ({ ctx }) => {
         return await usageStatsData.recalculate(ctx.user_id!, ctx.group_id)
     }),
 })

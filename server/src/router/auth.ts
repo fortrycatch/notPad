@@ -1,22 +1,31 @@
 import { router, publicPro, needAuth } from '../trpc/trpc.js';
+import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { userData, tokenData } from '../utils/sqlData.js';
-import { getUUID } from '../utils/userCode.js';
-import crypto from 'node:crypto';
+import { hashPassword, verifyPassword } from '../utils/password.js';
+import { RateLimiter } from '../utils/rateLimit.js';
+import { isRegistrationAllowed } from '../utils/configHelper.js';
 
-// 验证密码
-function verifyPassword(password: string, hashedPassword: string): boolean {
-    const hash = crypto.createHash('sha256').update(password).update("yuanshen").digest('hex');
-    return hash === hashedPassword;
-}
+const registerLimiter = new RateLimiter({ maxHits: 5, windowMs: 60 * 60_000 });
+const loginIpLimiter = new RateLimiter({ maxHits: 30, windowMs: 15 * 60_000 });
+const loginFailLimiter = new RateLimiter({ maxHits: 10, windowMs: 15 * 60_000 });
 
 export default router({
     register: publicPro.input(z.object({
-        user_id: z.string().min(1, '用户ID不能为空'),
-        name: z.string().min(1, '昵称不能为空'),
-        email: z.string().email('邮箱格式不正确'),
-        password: z.string().min(6, '密码长度至少6位')
+        user_id: z.string().trim().min(1, '用户ID不能为空').max(36, '用户ID最多36位'),
+        name: z.string().trim().min(1, '昵称不能为空').max(255),
+        email: z.string().trim().email('邮箱格式不正确').max(255),
+        password: z.string().min(6, '密码长度至少6位').max(128)
     })).mutation(async ({ input, ctx }) => {
+        if (!isRegistrationAllowed()) {
+            return {
+                success: false,
+                message: '当前已关闭新用户注册'
+            };
+        }
+
+        registerLimiter.consume(ctx.clientIp, '注册过于频繁，请稍后再试');
+
         try {
             // 检查用户ID是否已被注册
             const existingUserById = await userData.getUserById(input.user_id);
@@ -67,6 +76,12 @@ export default router({
             };
         } catch (error: any) {
             console.error('注册失败:', error);
+            if (error?.code === 'ER_DUP_ENTRY') {
+                return {
+                    success: false,
+                    message: '用户ID或邮箱已被注册'
+                };
+            }
             return {
                 success: false,
                 message: error.message || '注册失败，请稍后重试'
@@ -74,9 +89,13 @@ export default router({
         }
     }),
     login: publicPro.input(z.object({
-        username: z.string(),
-        password: z.string()
+        username: z.string().trim().min(1),
+        password: z.string().min(1)
     })).mutation(async ({ input, ctx }) => {
+        loginIpLimiter.consume(ctx.clientIp, '登录尝试过于频繁，请15分钟后再试');
+        const failKey = `${ctx.clientIp}:${input.username.toLowerCase()}`;
+        loginFailLimiter.assertAllowed(failKey, '密码错误次数过多，请15分钟后再试');
+
         try {
             // 先尝试通过用户ID查找用户
             let user = await userData.getUserById(input.username);
@@ -88,6 +107,7 @@ export default router({
             
             // 如果用户不存在，返回失败
             if (!user) {
+                loginFailLimiter.recordHit(failKey);
                 return {
                     success: false,
                     token: null,
@@ -95,13 +115,24 @@ export default router({
                 };
             }
             
-            // 验证密码
-            if (!verifyPassword(input.password, user.password)) {
+            // 验证密码（兼容历史 SHA256 并在通过后自动升级为 scrypt）
+            const check = await verifyPassword(input.password, user.password);
+            if (!check.valid) {
+                loginFailLimiter.recordHit(failKey);
                 return {
                     success: false,
                     token: null,
                     message: '用户ID/邮箱或密码错误'
                 };
+            }
+
+            loginFailLimiter.reset(failKey);
+
+            if (check.needsUpgrade) {
+                const upgraded = await hashPassword(input.password);
+                userData.updatePassword(user.id, upgraded).catch((err) => {
+                    console.error('升级用户密码哈希失败:', err);
+                });
             }
             
             const token = await tokenData.createToken(user.id, ctx.userAgent);
@@ -136,7 +167,7 @@ export default router({
     }),
     getProfile: needAuth.query(async ({ ctx }) => {
         const user = await userData.getUserById(ctx.user_id!);
-        if (!user) throw new Error('用户不存在');
+        if (!user) throw new TRPCError({ code: 'NOT_FOUND', message: '用户不存在' });
         const meta = await userData.getMeta(ctx.user_id!);
         return {
             id: user.id,
@@ -151,19 +182,35 @@ export default router({
         return await userData.getMeta(ctx.user_id!);
     }),
     updateProfile: needAuth.input(z.object({
-        name: z.string().min(1, '昵称不能为空'),
-        email: z.string().email('邮箱格式不正确'),
-        password: z.string().optional()
+        name: z.string().trim().min(1, '昵称不能为空').max(255),
+        email: z.string().trim().email('邮箱格式不正确').max(255),
+        password: z.string().optional(),
+        currentPassword: z.string().optional(),
     })).mutation(async ({ ctx, input }) => {
         const user = await userData.getUserById(ctx.user_id!);
-        if (!user) throw new Error('用户不存在');
+        if (!user) throw new TRPCError({ code: 'NOT_FOUND', message: '用户不存在' });
+
+        if (input.email !== user.email) {
+            const existingByEmail = await userData.getUserByEmail(input.email);
+            if (existingByEmail && existingByEmail.id !== user.id) {
+                throw new TRPCError({ code: 'CONFLICT', message: '该邮箱已被其他账号使用' });
+            }
+        }
 
         let newPassword = user.password;
-        if (input.password && input.password.length > 0) {
-            if (input.password.length < 6) {
-                 throw new Error('密码长度至少6位');
+        const changingPassword = Boolean(input.password && input.password.length > 0);
+        if (changingPassword) {
+            if (input.password!.length < 6) {
+                throw new TRPCError({ code: 'BAD_REQUEST', message: '密码长度至少6位' });
             }
-            newPassword = crypto.createHash('sha256').update(input.password).update("yuanshen").digest('hex');
+            if (!input.currentPassword) {
+                throw new TRPCError({ code: 'BAD_REQUEST', message: '修改密码需提供当前密码' });
+            }
+            const currentCheck = await verifyPassword(input.currentPassword, user.password);
+            if (!currentCheck.valid) {
+                throw new TRPCError({ code: 'UNAUTHORIZED', message: '当前密码不正确' });
+            }
+            newPassword = await hashPassword(input.password!);
         }
 
         const updatedUser = await userData.updateUser(
@@ -172,6 +219,10 @@ export default router({
             input.email,
             newPassword
         );
+
+        if (changingPassword) {
+            await tokenData.deleteOtherTokens(user.id, ctx.tokenHash);
+        }
         
         return {
             success: true,
@@ -211,7 +262,7 @@ export default router({
                 input.tokenHash,
                 alias
             );
-            if (!ok) throw new Error('Token不存在或无权操作');
+            if (!ok) throw new TRPCError({ code: 'NOT_FOUND', message: 'Token不存在或无权操作' });
             return { success: true };
         }),
     revokeToken: needAuth.input(z.object({
@@ -221,7 +272,7 @@ export default router({
         const targetToken = tokens?.find(t => t.token === input.tokenHash);
         
         if (!targetToken) {
-            throw new Error('Token不存在或无权操作');
+            throw new TRPCError({ code: 'NOT_FOUND', message: 'Token不存在或无权操作' });
         }
         
         return await tokenData.deleteTokenByHash(input.tokenHash);

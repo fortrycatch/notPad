@@ -1,4 +1,4 @@
-import { router, publicPro, needAuth } from '../trpc/trpc.js';
+import { router, publicPro, needAuth, needWorkspace } from '../trpc/trpc.js';
 import { z } from 'zod';
 import auth from './auth.js';
 import notepad from './notepad.js';
@@ -17,7 +17,7 @@ const appRouter = router({
     hello2: needAuth.input(z.string()).query(({ input }) => {
         return `Hello, ${input}!`
     }),
-    timeline: needAuth.input(z.number().int().min(0)).query(async ({ input, ctx }) => {
+    timeline: needWorkspace.input(z.number().int().min(0).max(1000)).query(async ({ input, ctx }) => {
         return await timelineData.getTimeline(ctx.user_id!, ctx.group_id, input)
     }),
     auth,

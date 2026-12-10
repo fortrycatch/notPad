@@ -1,16 +1,16 @@
 import { noteData, noteTagData, usageStatsData } from '../utils/sqlData.js';
-import { router, needAuth, needGroupEditor } from '../trpc/trpc.js';
+import { router, needWorkspace, needGroupEditor } from '../trpc/trpc.js';
 import { TRPCError } from '@trpc/server';
 import z from 'zod';
 export default router({
-    getNotes: needAuth.input(z.object({
-        page: z.number(),
+    getNotes: needWorkspace.input(z.object({
+        page: z.number().int().min(0),
         tag_id: z.number().int().positive().nullable().optional()
     })).query(async ({ input, ctx }) => {
         return await noteData.getNotes(ctx.user_id!, ctx.group_id, input.page, input.tag_id ?? null);
     }),
 
-    getNoteById: needAuth.input(z.object({
+    getNoteById: needWorkspace.input(z.object({
         id: z.string()
     })).query(async ({ input, ctx }) => {
         const note = await noteData.getNoteById(input.id, ctx.user_id!, ctx.group_id);
@@ -25,7 +25,7 @@ export default router({
         content: z.string()
     })).mutation(async ({ input, ctx }) => {
         const note = await noteData.createNote(input.title, input.content, ctx.user_id!, ctx.group_id);
-        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_notes_count', 1);
+        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_notes_count', 1).catch(() => {});
         return note;
     }),
 
@@ -48,11 +48,11 @@ export default router({
         if (!success) {
             throw new TRPCError({ code: 'NOT_FOUND', message: '笔记不存在' });
         }
-        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_notes_count', -1);
+        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_notes_count', -1).catch(() => {});
         return { success: true };
     }),
 
-    listTags: needAuth.query(async ({ ctx }) => {
+    listTags: needWorkspace.query(async ({ ctx }) => {
         return await noteTagData.list(ctx.user_id!, ctx.group_id);
     }),
 
@@ -72,23 +72,47 @@ export default router({
         return true;
     }),
 
-    getNoteTags: needAuth.input(z.object({
+    getNoteTags: needWorkspace.input(z.object({
         note_id: z.string()
-    })).query(async ({ input }) => {
+    })).query(async ({ input, ctx }) => {
+        const note = await noteData.getNoteById(input.note_id, ctx.user_id!, ctx.group_id);
+        if (!note) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '笔记不存在' });
+        }
         return await noteTagData.getTagsForNote(input.note_id);
     }),
 
     addTagToNote: needGroupEditor.input(z.object({
         note_id: z.string(),
         tag_id: z.number().int().positive()
-    })).mutation(async ({ input }) => {
+    })).mutation(async ({ input, ctx }) => {
+        const [note, tag] = await Promise.all([
+            noteData.getNoteById(input.note_id, ctx.user_id!, ctx.group_id),
+            noteTagData.getById(input.tag_id, ctx.user_id!, ctx.group_id),
+        ]);
+        if (!note) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '笔记不存在' });
+        }
+        if (!tag) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '标签不存在' });
+        }
         return await noteTagData.addTagToNote(input.note_id, input.tag_id);
     }),
 
     removeTagFromNote: needGroupEditor.input(z.object({
         note_id: z.string(),
         tag_id: z.number().int().positive()
-    })).mutation(async ({ input }) => {
+    })).mutation(async ({ input, ctx }) => {
+        const [note, tag] = await Promise.all([
+            noteData.getNoteById(input.note_id, ctx.user_id!, ctx.group_id),
+            noteTagData.getById(input.tag_id, ctx.user_id!, ctx.group_id),
+        ]);
+        if (!note) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '笔记不存在' });
+        }
+        if (!tag) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '标签不存在' });
+        }
         return await noteTagData.removeTagFromNote(input.note_id, input.tag_id);
     }),
 })

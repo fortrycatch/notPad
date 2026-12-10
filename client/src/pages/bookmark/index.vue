@@ -400,6 +400,7 @@ import { useMainStore } from '../../store/mainStore'
 import ImagePreviewDialog from '../../components/compose/ImagePreviewDialog.vue'
 import FileDownloadDialog from '../../components/compose/FileDownloadDialog.vue'
 import { formatDate } from '../../utils/format'
+import { sanitizeSafeUrl } from '../../utils/url'
 
 interface BookmarkItem {
   id: number
@@ -509,7 +510,9 @@ const imageBookmarkThumbSrc = (url: string) => {
 }
 
 const openExternalUrl = (url: string) => {
-  window.open(url, '_blank', 'noopener,noreferrer')
+  const safe = sanitizeSafeUrl(url, false)
+  if (!safe) return
+  window.open(safe, '_blank', 'noopener,noreferrer')
 }
 
 

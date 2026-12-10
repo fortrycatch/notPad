@@ -177,8 +177,8 @@ const login = async () => {
             const message = 'message' in res ? res.message : '登录失败';
             showSnackbar(message, 'error');
         }
-    } catch (error) {
-        showSnackbar('登录失败，请稍后重试', 'error');
+    } catch (error: any) {
+        showSnackbar(error?.message || '登录失败，请稍后重试', 'error');
         console.error('登录错误:', error);
     } finally {
         loading.value = false;
@@ -241,8 +241,8 @@ const register = async () => {
             const message = 'message' in res ? res.message : '注册失败';
             showSnackbar(message, 'error');
         }
-    } catch (error) {
-        showSnackbar('注册失败，请稍后重试', 'error');
+    } catch (error: any) {
+        showSnackbar(error?.message || '注册失败，请稍后重试', 'error');
         console.error('注册错误:', error);
     } finally {
         loading.value = false;

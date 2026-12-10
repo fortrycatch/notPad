@@ -14,12 +14,20 @@ export const aliOss = new OSS({
     authorizationV4: true
 } as any)
 
-export async function test() {
-    return await aliOss.list()
-}
-
 export function getObjectPrefix(pathKey: OssPathKey) {
     return config.aliOss.paths[pathKey];
+}
+
+export function isOwnedObjectKey(filename: string, ownerId: string, pathKey: OssPathKey): boolean {
+    if (!filename || filename.includes('..') || filename.includes('\\') || filename.startsWith('/')) {
+        return false;
+    }
+    const expectedPrefix = `${getObjectPrefix(pathKey)}/${generateUserCode(ownerId)}-`;
+    if (!filename.startsWith(expectedPrefix)) {
+        return false;
+    }
+    const rest = filename.slice(expectedPrefix.length);
+    return rest.length > 0 && !rest.includes('/');
 }
 
 export function getPublicUrl(filename: string) {

@@ -32,6 +32,10 @@ const sending = ref(false);
 const draft = ref('');
 const listEl = ref<HTMLElement | null>(null);
 let es: EventSource | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectAttempt = 0;
+let connectSeq = 0;
+let unmounted = false;
 
 const groupId = computed(() => mainStore.activeGroupId);
 
@@ -40,9 +44,9 @@ const canPost = computed(() => {
   return Boolean(r && ['owner', 'admin', 'editor'].includes(r));
 });
 
-function streamUrl() {
+function buildStreamUrl(ticket: string) {
   const base = import.meta.env.DEV ? 'http://localhost:4000' : '';
-  const q = new URLSearchParams({ groupId: groupId.value!, token: mainStore.token });
+  const q = new URLSearchParams({ ticket });
   return `${base}/api/group-chat/stream?${q}`;
 }
 
@@ -70,19 +74,62 @@ async function load() {
   }
 }
 
-function connectEs() {
+function closeEs() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   es?.close();
   es = null;
+}
+
+function scheduleReconnect(seq: number) {
+  if (unmounted || seq !== connectSeq) return;
+  const delay = Math.min(2000 * 2 ** reconnectAttempt, 30_000);
+  reconnectAttempt++;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (!unmounted && seq === connectSeq) {
+      void connectEs();
+    }
+  }, delay);
+}
+
+async function connectEs() {
+  closeEs();
+  const seq = ++connectSeq;
   const gid = groupId.value;
-  if (!gid || !mainStore.token) return;
-  const source = new EventSource(streamUrl());
-  es = source;
-  source.onmessage = (ev) => {
-    try {
-      const data = JSON.parse(ev.data) as { type: string; message?: ChatMsg };
-      if (data.type === 'message' && data.message) mergeIncoming(data.message);
-    } catch { /* ignore */ }
-  };
+  if (!gid || !mainStore.token || unmounted) return;
+
+  try {
+    const { ticket } = await server.groupChat.createStreamTicket.mutate({ groupId: gid });
+    if (unmounted || seq !== connectSeq || groupId.value !== gid) return;
+
+    const source = new EventSource(buildStreamUrl(ticket));
+    es = source;
+    source.onopen = () => {
+      reconnectAttempt = 0;
+    };
+    source.onmessage = (ev) => {
+      try {
+        const data = JSON.parse(ev.data) as { type: string; message?: ChatMsg };
+        if (data.type === 'message' && data.message) mergeIncoming(data.message);
+      } catch { /* ignore */ }
+    };
+    source.onerror = () => {
+      // 单次票据不可复用，断线后主动关闭并重新申请新票据重连
+      if (es === source) {
+        source.close();
+        es = null;
+        scheduleReconnect(seq);
+      }
+    };
+  } catch (err: any) {
+    const code = err?.data?.code;
+    // 无权限/未登录时停止重连
+    if (code === 'FORBIDDEN' || code === 'UNAUTHORIZED') return;
+    scheduleReconnect(seq);
+  }
 }
 
 async function send() {
@@ -100,8 +147,9 @@ async function send() {
 }
 
 watch(groupId, () => {
+  reconnectAttempt = 0;
   void load();
-  connectEs();
+  void connectEs();
 });
 
 onMounted(() => {
@@ -110,11 +158,13 @@ onMounted(() => {
     return;
   }
   void load();
-  connectEs();
+  void connectEs();
 });
 
 onUnmounted(() => {
-  es?.close();
+  unmounted = true;
+  connectSeq++;
+  closeEs();
 });
 </script>
 

@@ -3,7 +3,11 @@ import { z } from 'zod'
 import { groupMemberData, groupChatData, type GroupChatMessageWithAvatar } from '../utils/sqlData.js'
 import { TRPCError } from '@trpc/server'
 import crypto from 'node:crypto'
-import { publishGroupChatMessage, type GroupChatClientMessage } from '../groupChatBus.js'
+import {
+  createGroupChatStreamTicket,
+  publishGroupChatMessage,
+  type GroupChatClientMessage,
+} from '../groupChatBus.js'
 
 const roleOrder = { owner: 0, admin: 1, editor: 2, viewer: 3 } as const
 type Role = keyof typeof roleOrder
@@ -27,6 +31,14 @@ function rowToClient(row: GroupChatMessageWithAvatar): GroupChatClientMessage {
 }
 
 export default router({
+  createStreamTicket: needAuth.input(z.object({
+    groupId: z.string().min(1),
+  })).mutation(async ({ ctx, input }) => {
+    const m = await groupMemberData.getMembership(input.groupId, ctx.user_id!)
+    if (!m) throw new TRPCError({ code: 'FORBIDDEN', message: '非群组成员' })
+    return { ticket: createGroupChatStreamTicket(input.groupId, ctx.user_id!) }
+  }),
+
   list: needAuth.input(z.object({
     groupId: z.string(),
     beforeId: z.string().nullable().optional(),
@@ -43,13 +55,13 @@ export default router({
 
   send: needAuth.input(z.object({
     groupId: z.string(),
-    content: z.string().min(1).max(4000),
+    content: z.string().trim().min(1).max(4000),
   })).mutation(async ({ ctx, input }) => {
     const m = await groupMemberData.getMembership(input.groupId, ctx.user_id!)
     if (!m) throw new TRPCError({ code: 'FORBIDDEN', message: '非群组成员' })
     assertCanPost(m.role)
     const id = crypto.randomUUID()
-    const row = await groupChatData.insert(id, input.groupId, ctx.user_id!, input.content.trim())
+    const row = await groupChatData.insert(id, input.groupId, ctx.user_id!, input.content)
     const payload = rowToClient(row)
     publishGroupChatMessage(input.groupId, payload)
     return payload

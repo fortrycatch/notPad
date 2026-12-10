@@ -211,6 +211,7 @@ import ResourcePickerDialog from '../compose/ResourcePickerDialog.vue'
 import { useMainStore } from '../../store/mainStore'
 import { trpc } from '../../trpc'
 import { getFileIcon, formatFileSize } from '../../utils/format'
+import { sanitizeSafeUrl } from '../../utils/url'
 
 interface EditorForm {
   title: string
@@ -328,10 +329,14 @@ const renderResourceCard = (data: any): string => {
 
   if (data.type === 'file') {
     const name = esc(data.name || '文件')
-    const url = esc(data.url || '')
+    const safeUrl = sanitizeSafeUrl(data.url, true)
     const iconClass = getFileIconClass(data.mime || '')
     const size = data.size ? formatCardFileSize(data.size) : ''
-    return `<a href="${url}" class="note-resource-card note-resource-card--file" target="_blank" rel="noreferrer noopener"><span class="note-resource-card__icon mdi ${iconClass}"></span><span class="note-resource-card__body"><span class="note-resource-card__title">${name}</span>${size ? `<span class="note-resource-card__meta">${esc(size)}</span>` : ''}</span></a>`
+    const inner = `<span class="note-resource-card__icon mdi ${iconClass}"></span><span class="note-resource-card__body"><span class="note-resource-card__title">${name}</span>${size ? `<span class="note-resource-card__meta">${esc(size)}</span>` : ''}</span>`
+    if (!safeUrl) {
+      return `<div class="note-resource-card note-resource-card--file">${inner}</div>`
+    }
+    return `<a href="${esc(safeUrl)}" class="note-resource-card note-resource-card--file" target="_blank" rel="noreferrer noopener">${inner}</a>`
   }
 
   if (data.type === 'bookmark') {
@@ -494,9 +499,12 @@ const enhanceRenderedHtml = (html: string) => {
       return
     }
 
-    if (isImageUrl(href)) {
+    const safeHref = sanitizeSafeUrl(href, true)
+    if (!safeHref) return
+
+    if (isImageUrl(safeHref)) {
       const image = documentNode.createElement('img')
-      image.setAttribute('src', href)
+      image.setAttribute('src', safeHref)
       image.setAttribute('alt', label || '图片')
       image.setAttribute('loading', 'lazy')
       image.setAttribute('decoding', 'async')
@@ -505,8 +513,8 @@ const enhanceRenderedHtml = (html: string) => {
       return
     }
 
-    if (isVideoUrl(href)) {
-      parent.replaceWith(createVideoElement(documentNode, href, label || '视频'))
+    if (isVideoUrl(safeHref)) {
+      parent.replaceWith(createVideoElement(documentNode, safeHref, label || '视频'))
     }
   })
 
@@ -638,7 +646,7 @@ const renderMermaidDiagrams = async () => {
 
   mermaid.initialize({
     startOnLoad: false,
-    securityLevel: 'loose',
+    securityLevel: 'strict',
     theme: mainStore.darkMode ? 'dark' : 'default',
     fontFamily: 'inherit'
   })

@@ -6,7 +6,11 @@ import express from 'express';
 import * as trpcExpress from '@trpc/server/adapters/express';
 import { initDatabase, testConnection } from './database.js';
 import { userData, tokenData, groupMemberData } from './utils/sqlData.js';
-import { subscribeGroupChat } from './groupChatBus.js';
+import {
+    consumeGroupChatStreamTicket,
+    registerGroupChatConnection,
+    subscribeGroupChat,
+} from './groupChatBus.js';
 
 export type AppRouter = typeof appRouter;
 
@@ -15,36 +19,107 @@ app.use(cors());
 app.use('/trpc', trpcExpress.createExpressMiddleware({ router: appRouter, createContext }));
 
 app.get('/api/group-chat/stream', async (req, res) => {
-    const token = typeof req.query.token === 'string' ? req.query.token : '';
-    const groupId = typeof req.query.groupId === 'string' ? req.query.groupId : '';
-    if (!token || !groupId) {
-        res.status(400).end();
-        return;
-    }
-    const auth = await tokenData.verifyToken(token);
-    if (!auth.ok || !auth.user_id) {
-        res.status(401).end();
-        return;
-    }
-    const membership = await groupMemberData.getMembership(groupId, auth.user_id);
-    if (!membership) {
-        res.status(403).end();
-        return;
-    }
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    ;(res as { flushHeaders?: () => void }).flushHeaders?.();
+    let closed = false;
+    let cleanup: () => void = () => {
+        closed = true;
+    };
+    const onDisconnect = () => cleanup();
+    req.on('close', onDisconnect);
 
-    const unsub = subscribeGroupChat(groupId, (message) => {
-        res.write(`data: ${JSON.stringify({ type: 'message', message })}\n\n`);
-    });
-    const ping = setInterval(() => { res.write(': ping\n\n'); }, 25000);
-    req.on('close', () => {
-        clearInterval(ping);
-        unsub();
-    });
+    try {
+        let userId = '';
+        let groupId = '';
+
+        const ticket = typeof req.query.ticket === 'string' ? req.query.ticket : '';
+        if (ticket) {
+            const consumed = consumeGroupChatStreamTicket(ticket);
+            if (!consumed) {
+                res.status(401).end();
+                return;
+            }
+            userId = consumed.userId;
+            groupId = consumed.groupId;
+        } else {
+            // 仅允许通过 Header 传递长期 token，禁止在 URL query 中携带长期 token
+            const headerToken = typeof req.headers.token === 'string' ? req.headers.token : '';
+            const queryGroupId = typeof req.query.groupId === 'string' ? req.query.groupId : '';
+            if (!headerToken || !queryGroupId) {
+                res.status(400).end();
+                return;
+            }
+            const auth = await tokenData.verifyToken(headerToken);
+            if (!auth.ok || !auth.user_id) {
+                res.status(401).end();
+                return;
+            }
+            userId = auth.user_id;
+            groupId = queryGroupId;
+        }
+
+        if (closed) return;
+
+        const membership = await groupMemberData.getMembership(groupId, userId);
+        if (closed) return;
+        if (!membership) {
+            res.status(403).end();
+            return;
+        }
+
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        ;(res as { flushHeaders?: () => void }).flushHeaders?.();
+
+        let cleaned = false;
+        let ping: ReturnType<typeof setInterval> | null = null;
+        let unsub: (() => void) | null = null;
+        let unregister: (() => void) | null = null;
+
+        cleanup = () => {
+            closed = true;
+            if (cleaned) return;
+            cleaned = true;
+            if (ping) clearInterval(ping);
+            unsub?.();
+            unregister?.();
+            req.off('close', onDisconnect);
+            if (!res.writableEnded) {
+                try { res.end(); } catch { /* ignore */ }
+            }
+        };
+
+        const safeWrite = (chunk: string) => {
+            if (cleaned || res.writableEnded) {
+                cleanup();
+                return;
+            }
+            try {
+                res.write(chunk);
+            } catch {
+                cleanup();
+            }
+        };
+
+        unsub = subscribeGroupChat(groupId, (message) => {
+            safeWrite(`data: ${JSON.stringify({ type: 'message', message })}\n\n`);
+        });
+        unregister = registerGroupChatConnection(groupId, userId, cleanup);
+        ping = setInterval(() => {
+            safeWrite(': ping\n\n');
+        }, 25000);
+
+        if (closed) {
+            cleanup();
+        }
+    } catch (error) {
+        console.error('群聊 SSE 连接异常:', error);
+        if (!res.headersSent) {
+            res.status(500).end();
+        } else {
+            cleanup();
+        }
+    }
 });
 
 app.use(express.static('public'));
@@ -55,16 +130,21 @@ app.use((req, res, next) => {
     }
     res.sendFile('public/index.html', { root: '.' });
 });
-app.listen(config.port, async () => {
-    console.log(`Server is running on port ${config.port}`);
-    
-    // 初始化数据库
-    try {
-        await testConnection();
-        await initDatabase();
-        await userData.ensureDefaultUserIfEmpty();
-        console.log('数据库初始化完成');
-    } catch (error) {
-        console.error('数据库初始化失败:', error);
+async function startServer() {
+    const connected = await testConnection();
+    if (!connected) {
+        console.error('数据库连接失败，服务启动中止');
+        process.exit(1);
     }
+    await initDatabase();
+    await userData.ensureDefaultUserIfEmpty();
+
+    app.listen(config.port, () => {
+        console.log(`Server is running on port ${config.port}`);
+    });
+}
+
+startServer().catch((error) => {
+    console.error('服务启动失败:', error);
+    process.exit(1);
 });

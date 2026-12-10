@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { router, needAuth, needGroupEditor } from '../trpc/trpc.js';
-import { getInfo, getPublicUrl, getUploadUrl } from '../utils/aliOss.js';
+import { router, needWorkspace, needGroupEditor } from '../trpc/trpc.js';
+import { getInfo, getPublicUrl, getUploadUrl, isOwnedObjectKey } from '../utils/aliOss.js';
 import { DRIVE_PAGE_SIZE, fileData, fileFolderData, usageStatsData } from '../utils/sqlData.js';
 
 const driveSortSchema = z.enum(['time', 'time_desc', 'name']);
@@ -24,9 +24,11 @@ const ensureFolderAccessible = async (folderId: string | null, userId: string, g
     return folder;
 };
 
+const SAFE_EXT_RE = /^\.[a-zA-Z0-9_-]{1,16}$/;
+
 const getUploadSuffix = (filename: string, type: string) => {
     const ext = path.extname(filename);
-    if (ext) return ext;
+    if (ext && SAFE_EXT_RE.test(ext)) return ext;
     if (type === 'text/plain') return '.txt';
     if (type === 'application/pdf') return '.pdf';
     return '.bin';
@@ -54,6 +56,10 @@ export default router({
     })).mutation(async ({ input, ctx }) => {
         await ensureFolderAccessible(input.folder_id, ctx.user_id!, ctx.group_id);
 
+        if (!isOwnedObjectKey(input.filename, ctx.group_id ?? ctx.user_id!, 'file')) {
+            throw new TRPCError({ code: 'FORBIDDEN', message: '非法的文件对象路径' });
+        }
+
         const info = await getInfo(input.filename);
         if (!info) {
             throw new TRPCError({ code: 'BAD_REQUEST', message: '文件不存在' });
@@ -74,8 +80,8 @@ export default router({
             throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: '文件登记失败' });
         }
 
-        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_files_count', 1);
-        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_files_size', size);
+        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_files_count', 1).catch(() => {});
+        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_files_size', size).catch(() => {});
         return toPublicFile(file);
     }),
     createFolder: needGroupEditor.input(z.object({
@@ -96,7 +102,7 @@ export default router({
 
         return folder;
     }),
-    list: needAuth.input(z.object({
+    list: needWorkspace.input(z.object({
         folder_id: nullableFolderId,
         offset: z.number().int().min(0).default(0),
         sort: driveSortSchema.optional(),
@@ -148,7 +154,7 @@ export default router({
         }
         return true;
     }),
-    getDownloadUrl: needAuth.input(z.object({
+    getDownloadUrl: needWorkspace.input(z.object({
         file_id: z.number().int().positive()
     })).query(async ({ input, ctx }) => {
         const file = await fileData.getFileById(input.file_id, ctx.user_id!, ctx.group_id);

@@ -1,11 +1,23 @@
-import { router, needAuth, needGroupEditor } from '../trpc/trpc.js';
+import { router, needWorkspace, needGroupEditor } from '../trpc/trpc.js';
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
 import { bookmarkData, bookmarkTagData, usageStatsData } from '../utils/sqlData.js';
 import config from '../config.js';
 
+function assertHttpUrl(raw: string) {
+    let parsed: URL;
+    try {
+        parsed = new URL(raw);
+    } catch {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: '无效的链接地址' });
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: '仅支持 http/https 链接' });
+    }
+}
+
 export default router({
-    list: needAuth.input(z.object({
+    list: needWorkspace.input(z.object({
         offset: z.number().int().min(0),
         sort: z.enum(['time', 'time_desc', 'name']).optional(),
         search: z.string().optional(),
@@ -32,36 +44,51 @@ export default router({
         ref_id: z.string().max(255).nullable().optional(),
         tag_ids: z.array(z.number().int().positive()).optional()
     })).mutation(async ({ input, ctx }) => {
+        const trimmedUrl = input.url?.trim() || '';
+        if (input.type === 'url' && trimmedUrl) {
+            assertHttpUrl(trimmedUrl);
+        }
+
         if (input.ref_id) {
             const existing = await bookmarkData.findByRef(ctx.user_id!, ctx.group_id, input.type, input.ref_id)
             if (existing) {
                 throw new TRPCError({ code: 'CONFLICT', message: '该资源已收藏' })
             }
-        } else if (input.type === 'url' && input.url) {
-            const existing = await bookmarkData.findByUrl(ctx.user_id!, ctx.group_id, input.url)
+        } else if (input.type === 'url' && trimmedUrl) {
+            const existing = await bookmarkData.findByUrl(ctx.user_id!, ctx.group_id, trimmedUrl)
             if (existing) {
                 throw new TRPCError({ code: 'CONFLICT', message: '该链接已收藏' })
             }
+        }
+
+        let validTagIds: number[] = []
+        if (input.tag_ids && input.tag_ids.length > 0) {
+            const uniqueIds = [...new Set(input.tag_ids)]
+            const ownedTags = await bookmarkTagData.getByIds(uniqueIds, ctx.user_id!, ctx.group_id)
+            if (ownedTags.length !== uniqueIds.length) {
+                throw new TRPCError({ code: 'BAD_REQUEST', message: '包含不存在或无权使用的标签' })
+            }
+            validTagIds = ownedTags.map(t => t.id)
         }
 
         const bookmark = await bookmarkData.add(
             input.type,
             input.title,
             input.description || '',
-            input.url || '',
+            trimmedUrl,
             input.ref_id ?? null,
             ctx.user_id!,
             ctx.group_id,
             input.content ?? null
         )
 
-        if (input.tag_ids && input.tag_ids.length > 0) {
+        if (validTagIds.length > 0) {
             await Promise.all(
-                input.tag_ids.map(tagId => bookmarkTagData.addTagToBookmark(bookmark.id, tagId))
+                validTagIds.map(tagId => bookmarkTagData.addTagToBookmark(bookmark.id, tagId))
             )
         }
 
-        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_bookmarks_count', 1);
+        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_bookmarks_count', 1).catch(() => {});
         return bookmark
     }),
 
@@ -72,11 +99,11 @@ export default router({
         if (!ok) {
             throw new TRPCError({ code: 'NOT_FOUND', message: '书签不存在' })
         }
-        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_bookmarks_count', -1);
+        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_bookmarks_count', -1).catch(() => {});
         return true
     }),
 
-    isBookmarked: needAuth.input(z.object({
+    isBookmarked: needWorkspace.input(z.object({
         type: z.enum(['url', 'image', 'note', 'file']),
         ref_id: z.string().max(255)
     })).query(async ({ input, ctx }) => {
@@ -84,9 +111,11 @@ export default router({
         return bookmark ? { bookmarked: true, id: bookmark.id } : { bookmarked: false, id: null }
     }),
 
-    fetchUrl: needAuth.input(z.object({
+    fetchUrl: needWorkspace.input(z.object({
         url: z.string().url().max(2048)
     })).query(async ({ input }) => {
+        assertHttpUrl(input.url)
+
         const apiKey = config.jina.apiKey
         if (!apiKey) {
             throw new TRPCError({ code: 'PRECONDITION_FAILED', message: '未配置 Jina API Key（config.jina.apiKey）' })
@@ -96,7 +125,8 @@ export default router({
             headers: {
                 'Accept': 'application/json',
                 'Authorization': `Bearer ${apiKey}`
-            }
+            },
+            signal: AbortSignal.timeout(15_000)
         })
 
         if (!resp.ok) {
@@ -121,7 +151,7 @@ export default router({
         }
     }),
 
-    getById: needAuth.input(z.object({
+    getById: needWorkspace.input(z.object({
         id: z.number().int().positive()
     })).query(async ({ input, ctx }) => {
         const bookmark = await bookmarkData.getById(input.id, ctx.user_id!, ctx.group_id)
@@ -131,7 +161,7 @@ export default router({
         return bookmark
     }),
 
-    listTags: needAuth.query(async ({ ctx }) => {
+    listTags: needWorkspace.query(async ({ ctx }) => {
         return await bookmarkTagData.list(ctx.user_id!, ctx.group_id)
     }),
 
@@ -151,23 +181,47 @@ export default router({
         return true
     }),
 
-    getBookmarkTags: needAuth.input(z.object({
+    getBookmarkTags: needWorkspace.input(z.object({
         bookmark_id: z.number().int().positive()
-    })).query(async ({ input }) => {
+    })).query(async ({ input, ctx }) => {
+        const bookmark = await bookmarkData.getById(input.bookmark_id, ctx.user_id!, ctx.group_id)
+        if (!bookmark) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '书签不存在' })
+        }
         return await bookmarkTagData.getTagsForBookmark(input.bookmark_id)
     }),
 
     addTagToBookmark: needGroupEditor.input(z.object({
         bookmark_id: z.number().int().positive(),
         tag_id: z.number().int().positive()
-    })).mutation(async ({ input }) => {
+    })).mutation(async ({ input, ctx }) => {
+        const [bookmark, tag] = await Promise.all([
+            bookmarkData.getById(input.bookmark_id, ctx.user_id!, ctx.group_id),
+            bookmarkTagData.getById(input.tag_id, ctx.user_id!, ctx.group_id),
+        ])
+        if (!bookmark) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '书签不存在' })
+        }
+        if (!tag) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '标签不存在' })
+        }
         return await bookmarkTagData.addTagToBookmark(input.bookmark_id, input.tag_id)
     }),
 
     removeTagFromBookmark: needGroupEditor.input(z.object({
         bookmark_id: z.number().int().positive(),
         tag_id: z.number().int().positive()
-    })).mutation(async ({ input }) => {
+    })).mutation(async ({ input, ctx }) => {
+        const [bookmark, tag] = await Promise.all([
+            bookmarkData.getById(input.bookmark_id, ctx.user_id!, ctx.group_id),
+            bookmarkTagData.getById(input.tag_id, ctx.user_id!, ctx.group_id),
+        ])
+        if (!bookmark) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '书签不存在' })
+        }
+        if (!tag) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '标签不存在' })
+        }
         return await bookmarkTagData.removeTagFromBookmark(input.bookmark_id, input.tag_id)
     }),
 })

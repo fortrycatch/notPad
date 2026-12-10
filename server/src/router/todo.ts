@@ -1,4 +1,4 @@
-import { router, needAuth, needGroupEditor } from '../trpc/trpc.js';
+import { router, needWorkspace, needGroupEditor } from '../trpc/trpc.js';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { pool } from '../database.js';
@@ -112,11 +112,11 @@ async function normalizeRefs(
 }
 
 export default router({
-  listLists: needAuth.query(async ({ ctx }) => {
+  listLists: needWorkspace.query(async ({ ctx }) => {
     return await todoListData.list(ctx.user_id!, ctx.group_id);
   }),
 
-  getList: needAuth.input(z.string()).query(async ({ ctx, input }) => {
+  getList: needWorkspace.input(z.string()).query(async ({ ctx, input }) => {
     const list = await verifyListOwner(input, ctx.user_id!, ctx.group_id);
     const items = await todoItemData.listByListId(input);
     return { ...list, items };

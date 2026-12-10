@@ -1,6 +1,6 @@
-import { router, needAuth, needGroupEditor } from '../trpc/trpc.js';
+import { router, needWorkspace, needGroupEditor } from '../trpc/trpc.js';
 import { z } from 'zod';
-import { getInfo, getUploadUrl, test } from '../utils/aliOss.js';
+import { getInfo, getUploadUrl, isOwnedObjectKey } from '../utils/aliOss.js';
 import { TRPCError } from '@trpc/server';
 import { imageData, imageTagData, usageStatsData } from '../utils/sqlData.js';
 
@@ -34,14 +34,17 @@ export default router({
         filename: z.string(),
         remark: z.string()
     })).mutation(async ({ input, ctx }) => {
+        if (!isOwnedObjectKey(input.filename, ctx.group_id ?? ctx.user_id!, 'image')) {
+            throw new TRPCError({ code: 'FORBIDDEN', message: '非法的图片对象路径' });
+        }
         const info = await getInfo(input.filename)
         if (!info) {
             throw new TRPCError({ code: 'BAD_REQUEST', message: '图片不存在' });
         }
         const size = Number(info.res.headers['content-length'] || 0);
         const result = await imageData.addImage(input.name, input.filename, size, ctx.user_id!, ctx.group_id, input.remark);
-        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_images_count', 1);
-        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_images_size', size);
+        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_images_count', 1).catch(() => {});
+        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_images_size', size).catch(() => {});
         return result;
     }),
     rename: needGroupEditor.input(z.object({
@@ -54,12 +57,9 @@ export default router({
         }
         return true
     }),
-    test: needAuth.query(async () => {
-        return await test();
-    }),
-    list: needAuth.input(z.object({
-        user_id: z.string(),
-        offset: z.number(),
+    list: needWorkspace.input(z.object({
+        user_id: z.string().optional(),
+        offset: z.number().int().min(0),
         sort: z.enum(['time', 'time_desc', 'name']).optional(),
         search: z.string().optional(),
         tag_id: z.number().int().positive().nullable().optional()
@@ -73,7 +73,7 @@ export default router({
             input.tag_id ?? null
         )
     }),
-    listTags: needAuth.query(async ({ ctx }) => {
+    listTags: needWorkspace.query(async ({ ctx }) => {
         return await imageTagData.list(ctx.user_id!, ctx.group_id)
     }),
     createTag: needGroupEditor.input(z.object({
@@ -90,21 +90,45 @@ export default router({
         }
         return true
     }),
-    getImageTags: needAuth.input(z.object({
+    getImageTags: needWorkspace.input(z.object({
         image_id: z.number().int().positive()
-    })).query(async ({ input }) => {
+    })).query(async ({ input, ctx }) => {
+        const image = await imageData.getById(input.image_id, ctx.user_id!, ctx.group_id)
+        if (!image) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '图片不存在' });
+        }
         return await imageTagData.getTagsForImage(input.image_id)
     }),
     addTagToImage: needGroupEditor.input(z.object({
         image_id: z.number().int().positive(),
         tag_id: z.number().int().positive()
-    })).mutation(async ({ input }) => {
+    })).mutation(async ({ input, ctx }) => {
+        const [image, tag] = await Promise.all([
+            imageData.getById(input.image_id, ctx.user_id!, ctx.group_id),
+            imageTagData.getById(input.tag_id, ctx.user_id!, ctx.group_id),
+        ])
+        if (!image) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '图片不存在' });
+        }
+        if (!tag) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '标签不存在' });
+        }
         return await imageTagData.addTagToImage(input.image_id, input.tag_id)
     }),
     removeTagFromImage: needGroupEditor.input(z.object({
         image_id: z.number().int().positive(),
         tag_id: z.number().int().positive()
-    })).mutation(async ({ input }) => {
+    })).mutation(async ({ input, ctx }) => {
+        const [image, tag] = await Promise.all([
+            imageData.getById(input.image_id, ctx.user_id!, ctx.group_id),
+            imageTagData.getById(input.tag_id, ctx.user_id!, ctx.group_id),
+        ])
+        if (!image) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '图片不存在' });
+        }
+        if (!tag) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '标签不存在' });
+        }
         return await imageTagData.removeTagFromImage(input.image_id, input.tag_id)
     }),
 })

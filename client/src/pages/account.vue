@@ -47,7 +47,18 @@
                 type="password"
                 variant="outlined"
                 density="comfortable"
-                hint="留空表示不修改密码"
+                hint="留空表示不修改密码；修改密码会自动下线其他设备"
+                persistent-hint
+                class="mb-4"
+              />
+              <v-text-field
+                v-if="password.length > 0"
+                v-model="currentPassword"
+                label="当前密码"
+                type="password"
+                variant="outlined"
+                density="comfortable"
+                hint="修改密码前需验证当前密码"
                 persistent-hint
                 class="mb-4"
               />
@@ -336,6 +347,7 @@ const profile = reactive({
 const userMeta = reactive<Record<string, unknown>>({ avatar: '', bio: '' });
 const avatarPicker = ref(false);
 const password = ref("");
+const currentPassword = ref("");
 const tokens = ref<TokenRow[]>([]);
 /** 首屏数据未返回前为 true，避免先闪现「暂无」等空状态 */
 const pageLoading = ref(true);
@@ -426,16 +438,26 @@ async function saveBio() {
 }
 
 async function updateProfile() {
+  const changingPassword = password.value.length > 0;
+  if (changingPassword && !currentPassword.value) {
+    showMsg("请输入当前密码", "error");
+    return;
+  }
   saving.value = true;
   try {
     await server.auth.updateProfile.mutate({
       name: profile.name,
       email: profile.email,
-      password: password.value || undefined
+      password: password.value || undefined,
+      currentPassword: changingPassword ? currentPassword.value : undefined
     });
     bumpUserProfileDisplay();
-    showMsg("已保存");
+    showMsg(changingPassword ? "密码已更新，其他设备会话已下线" : "已保存");
     password.value = "";
+    currentPassword.value = "";
+    if (changingPassword && !mainStore.isGroupContext) {
+      await refreshTokens();
+    }
   } catch (error: any) {
     console.error(error);
     showMsg(error.message || "更新失败", "error");

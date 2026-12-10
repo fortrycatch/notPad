@@ -2,7 +2,7 @@ import { router, needWorkspace, needGroupEditor } from '../trpc/trpc.js';
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
 import { bookmarkData, bookmarkTagData, usageStatsData } from '../utils/sqlData.js';
-import config from '../config.js';
+import { getJinaApiKey } from '../utils/configHelper.js';
 
 function assertHttpUrl(raw: string) {
     let parsed: URL;
@@ -160,7 +160,7 @@ export default router({
     })).query(async ({ input }) => {
         assertHttpUrl(input.url)
 
-        const apiKey = config.jina.apiKey
+        const apiKey = getJinaApiKey()
         if (!apiKey) {
             throw new TRPCError({ code: 'PRECONDITION_FAILED', message: '未配置 Jina API Key（config.jina.apiKey）' })
         }

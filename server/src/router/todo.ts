@@ -127,6 +127,18 @@ export default router({
     return await todoListData.list(ctx.user_id!, ctx.group_id);
   }),
 
+  listActive: needWorkspace.input(z.object({
+    limit: z.number().int().min(1).max(100).optional().default(20),
+    listId: z.string().nullable().optional(),
+  }).optional()).query(async ({ ctx, input }) => {
+    return await todoItemData.listActiveByWorkspace(
+      ctx.user_id!,
+      ctx.group_id,
+      input?.limit ?? 20,
+      input?.listId ?? null
+    );
+  }),
+
   getList: needWorkspace.input(z.string()).query(async ({ ctx, input }) => {
     const list = await verifyListOwner(input, ctx.user_id!, ctx.group_id);
     const items = await todoItemData.listByListId(input);

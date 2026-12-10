@@ -85,6 +85,11 @@ export function ownerWhere(userId: string, groupId: string | null): { sql: strin
   return { sql: 'user_id = ? AND group_id IS NULL', params: [userId] }
 }
 
+function ownerWhereAliased(alias: string, userId: string, groupId: string | null): { sql: string; params: string[] } {
+  if (groupId) return { sql: `${alias}.group_id = ?`, params: [groupId] }
+  return { sql: `${alias}.user_id = ? AND ${alias}.group_id IS NULL`, params: [userId] }
+}
+
 function ownerScopeKey(userId: string, groupId: string | null): string {
   return groupId ? `group:${groupId}` : `user:${userId}`
 }
@@ -1423,30 +1428,231 @@ export interface TimelineItem extends RowDataPacket {
   ref_id: string | null
 }
 
+export type TimelineFilterType = 'all' | 'note' | 'murmur' | 'image' | 'file' | 'bookmark'
+
 const TIMELINE_PAGE_SIZE = 30
 
 export const timelineData = {
-  getTimeline: async (userId: string, groupId: string | null, offset: number): Promise<TimelineItem[]> => {
+  getTimeline: async (
+    userId: string,
+    groupId: string | null,
+    offset: number,
+    filterType: TimelineFilterType = 'all'
+  ): Promise<TimelineItem[]> => {
     const C = 'COLLATE utf8mb4_unicode_ci'
-    const cap = offset * TIMELINE_PAGE_SIZE + TIMELINE_PAGE_SIZE
+    const safeOffset = Math.max(0, Math.floor(offset))
+    const offsetRows = safeOffset * TIMELINE_PAGE_SIZE
     const ow = ownerWhere(userId, groupId)
+
+    if (filterType === 'note') {
+      const [rows] = await pool.execute<TimelineItem[]>(
+        `SELECT 'note' ${C} AS type, id ${C} AS id, title ${C} AS name, LEFT(content, 400) ${C} AS summary, NULL AS url, 0 AS size, created_at, NULL AS bookmark_subtype, NULL AS ref_id
+         FROM notes
+         WHERE ${ow.sql} AND TRIM(COALESCE(content, '')) <> ''
+         ORDER BY created_at DESC
+         LIMIT ${TIMELINE_PAGE_SIZE} OFFSET ${offsetRows}`,
+        ow.params
+      )
+      return rows
+    }
+
+    if (filterType === 'murmur') {
+      const [rows] = await pool.execute<TimelineItem[]>(
+        `SELECT 'note' ${C} AS type, id ${C} AS id, title ${C} AS name, '' ${C} AS summary, NULL AS url, 0 AS size, created_at, NULL AS bookmark_subtype, NULL AS ref_id
+         FROM notes
+         WHERE ${ow.sql} AND TRIM(COALESCE(content, '')) = ''
+         ORDER BY created_at DESC
+         LIMIT ${TIMELINE_PAGE_SIZE} OFFSET ${offsetRows}`,
+        ow.params
+      )
+      return rows
+    }
+
+    if (filterType === 'image') {
+      const [rows] = await pool.execute<TimelineItem[]>(
+        `SELECT 'image' ${C} AS type, CAST(id AS CHAR) ${C} AS id, name ${C} AS name, LEFT(COALESCE(remark, ''), 200) ${C} AS summary, url ${C} AS url, size, created_at, NULL AS bookmark_subtype, NULL AS ref_id
+         FROM images
+         WHERE ${ow.sql}
+         ORDER BY created_at DESC
+         LIMIT ${TIMELINE_PAGE_SIZE} OFFSET ${offsetRows}`,
+        ow.params
+      )
+      return rows
+    }
+
+    if (filterType === 'file') {
+      const [rows] = await pool.execute<TimelineItem[]>(
+        `SELECT 'file' ${C} AS type, CAST(id AS CHAR) ${C} AS id, name ${C} AS name, mime_type ${C} AS summary, oss_key ${C} AS url, size, created_at, NULL AS bookmark_subtype, NULL AS ref_id
+         FROM drive_files
+         WHERE ${ow.sql}
+         ORDER BY created_at DESC
+         LIMIT ${TIMELINE_PAGE_SIZE} OFFSET ${offsetRows}`,
+        ow.params
+      )
+      return rows
+    }
+
+    if (filterType === 'bookmark') {
+      const owB = ownerWhereAliased('b', userId, groupId)
+      const [rows] = await pool.execute<TimelineItem[]>(
+        `SELECT 'bookmark' ${C} AS type, CAST(b.id AS CHAR) ${C} AS id, b.title ${C} AS name, LEFT(COALESCE(b.description, ''), 200) ${C} AS summary, b.url ${C} AS url, 0 AS size, b.created_at, b.type ${C} AS bookmark_subtype, b.ref_id ${C} AS ref_id
+         FROM bookmarks b
+         WHERE ${owB.sql}
+         ORDER BY b.created_at DESC
+         LIMIT ${TIMELINE_PAGE_SIZE} OFFSET ${offsetRows}`,
+        owB.params
+      )
+      return rows
+    }
+
+    const cap = offsetRows + TIMELINE_PAGE_SIZE
+    const owB = ownerWhereAliased('b', userId, groupId)
     const [rows] = await pool.execute<TimelineItem[]>(
-      `(SELECT 'note' ${C} AS type, id ${C} AS id, title ${C} AS name, LEFT(content, 100) ${C} AS summary, NULL AS url, 0 AS size, created_at, NULL AS bookmark_subtype, NULL AS ref_id
+      `(SELECT 'note' ${C} AS type, id ${C} AS id, title ${C} AS name, LEFT(content, 400) ${C} AS summary, NULL AS url, 0 AS size, created_at, NULL AS bookmark_subtype, NULL AS ref_id
         FROM notes WHERE ${ow.sql} ORDER BY created_at DESC LIMIT ${cap})
        UNION ALL
-       (SELECT 'image' ${C} AS type, CAST(id AS CHAR) ${C} AS id, name ${C} AS name, '' ${C} AS summary, url ${C} AS url, size, created_at, NULL AS bookmark_subtype, NULL AS ref_id
+       (SELECT 'image' ${C} AS type, CAST(id AS CHAR) ${C} AS id, name ${C} AS name, LEFT(COALESCE(remark, ''), 200) ${C} AS summary, url ${C} AS url, size, created_at, NULL AS bookmark_subtype, NULL AS ref_id
         FROM images WHERE ${ow.sql} ORDER BY created_at DESC LIMIT ${cap})
        UNION ALL
        (SELECT 'file' ${C} AS type, CAST(id AS CHAR) ${C} AS id, name ${C} AS name, mime_type ${C} AS summary, oss_key ${C} AS url, size, created_at, NULL AS bookmark_subtype, NULL AS ref_id
         FROM drive_files WHERE ${ow.sql} ORDER BY created_at DESC LIMIT ${cap})
        UNION ALL
-       (SELECT 'bookmark' ${C} AS type, CAST(b.id AS CHAR) ${C} AS id, b.title ${C} AS name, LEFT(COALESCE(b.description, ''), 100) ${C} AS summary, b.url ${C} AS url, 0 AS size, b.created_at, b.type ${C} AS bookmark_subtype, b.ref_id ${C} AS ref_id
-        FROM bookmarks b WHERE b.${ow.sql} ORDER BY created_at DESC LIMIT ${cap})
+       (SELECT 'bookmark' ${C} AS type, CAST(b.id AS CHAR) ${C} AS id, b.title ${C} AS name, LEFT(COALESCE(b.description, ''), 200) ${C} AS summary, b.url ${C} AS url, 0 AS size, b.created_at, b.type ${C} AS bookmark_subtype, b.ref_id ${C} AS ref_id
+        FROM bookmarks b WHERE ${owB.sql} ORDER BY b.created_at DESC LIMIT ${cap})
        ORDER BY created_at DESC
-       LIMIT ${TIMELINE_PAGE_SIZE} OFFSET ${offset * TIMELINE_PAGE_SIZE}`,
-      [...ow.params, ...ow.params, ...ow.params, ...ow.params]
+       LIMIT ${TIMELINE_PAGE_SIZE} OFFSET ${offsetRows}`,
+      [...ow.params, ...ow.params, ...ow.params, ...owB.params]
     )
     return rows
+  }
+}
+
+export interface GlobalSearchNoteRow extends RowDataPacket {
+  id: string
+  title: string
+  summary: string
+  created_at: Date
+  updated_at: Date
+}
+
+export interface GlobalSearchBookmarkRow extends RowDataPacket {
+  id: number
+  type: 'url' | 'image' | 'note' | 'file'
+  title: string
+  description: string
+  url: string
+  ref_id: string | null
+  created_at: Date
+}
+
+export interface GlobalSearchFileRow extends RowDataPacket {
+  id: number
+  name: string
+  oss_key: string
+  size: number
+  mime_type: string
+  folder_id: string | null
+  folder_name: string | null
+  created_at: Date
+}
+
+export interface GlobalSearchImageRow extends RowDataPacket {
+  id: number
+  name: string
+  url: string
+  size: number
+  remark: string
+  created_at: Date
+}
+
+export interface GlobalSearchTodoRow extends RowDataPacket {
+  id: string
+  list_id: string
+  list_name: string
+  list_color: string
+  title: string
+  description: string
+  done: number
+  color: string | null
+  updated_at: Date
+}
+
+export const globalSearchData = {
+  search: async (
+    userId: string,
+    groupId: string | null,
+    keyword: string,
+    limitPerType: number = 6
+  ) => {
+    const trimmed = keyword.trim()
+    const safeLimit = Math.min(Math.max(Math.floor(limitPerType), 1), 20)
+    if (!trimmed) {
+      return {
+        notes: [] as GlobalSearchNoteRow[],
+        bookmarks: [] as GlobalSearchBookmarkRow[],
+        files: [] as GlobalSearchFileRow[],
+        images: [] as GlobalSearchImageRow[],
+        todos: [] as GlobalSearchTodoRow[],
+      }
+    }
+
+    const kw = `%${trimmed}%`
+    const ow = ownerWhere(userId, groupId)
+    const owF = ownerWhereAliased('f', userId, groupId)
+    const owTl = ownerWhereAliased('tl', userId, groupId)
+
+    const [
+      [notes],
+      [bookmarks],
+      [files],
+      [images],
+      [todos],
+    ] = await Promise.all([
+      pool.execute<GlobalSearchNoteRow[]>(
+        `SELECT id, title, LEFT(content, 160) AS summary, created_at, updated_at
+         FROM notes
+         WHERE ${ow.sql} AND (title LIKE ? OR content LIKE ?)
+         ORDER BY updated_at DESC
+         LIMIT ${safeLimit}`,
+        [...ow.params, kw, kw]
+      ),
+      pool.execute<GlobalSearchBookmarkRow[]>(
+        `SELECT id, type, title, LEFT(COALESCE(description, ''), 160) AS description, url, ref_id, created_at
+         FROM bookmarks
+         WHERE ${ow.sql} AND (title LIKE ? OR description LIKE ? OR url LIKE ? OR content LIKE ?)
+         ORDER BY created_at DESC
+         LIMIT ${safeLimit}`,
+        [...ow.params, kw, kw, kw, kw]
+      ),
+      pool.execute<GlobalSearchFileRow[]>(
+        `SELECT f.id, f.name, f.oss_key, f.size, f.mime_type, f.folder_id, df.name AS folder_name, f.created_at
+         FROM drive_files f
+         LEFT JOIN drive_folders df ON f.folder_id = df.id
+         WHERE ${owF.sql} AND f.name LIKE ?
+         ORDER BY f.created_at DESC
+         LIMIT ${safeLimit}`,
+        [...owF.params, kw]
+      ),
+      pool.execute<GlobalSearchImageRow[]>(
+        `SELECT id, name, url, size, LEFT(COALESCE(remark, ''), 160) AS remark, created_at
+         FROM images
+         WHERE ${ow.sql} AND (name LIKE ? OR remark LIKE ?)
+         ORDER BY created_at DESC
+         LIMIT ${safeLimit}`,
+        [...ow.params, kw, kw]
+      ),
+      pool.execute<GlobalSearchTodoRow[]>(
+        `SELECT ti.id, ti.list_id, tl.name AS list_name, tl.color AS list_color, ti.title, LEFT(COALESCE(ti.description, ''), 160) AS description, ti.done, ti.color, ti.updated_at
+         FROM todo_items ti
+         INNER JOIN todo_lists tl ON ti.list_id = tl.id
+         WHERE ${owTl.sql} AND (ti.title LIKE ? OR ti.description LIKE ?)
+         ORDER BY ti.done ASC, ti.updated_at DESC
+         LIMIT ${safeLimit}`,
+        [...owTl.params, kw, kw]
+      ),
+    ])
+
+    return { notes, bookmarks, files, images, todos }
   }
 }
 
@@ -1895,5 +2101,59 @@ export const todoItemData = {
   remove: async (id: string): Promise<boolean> => {
     const [result] = await pool.execute<ResultSetHeader>('DELETE FROM todo_items WHERE id = ?', [id])
     return result.affectedRows > 0
+  },
+  listActiveByWorkspace: async (
+    userId: string,
+    groupId: string | null,
+    limit: number = 20,
+    listId: string | null = null
+  ): Promise<{
+    totalActive: number
+    lists: Array<{ id: string; name: string; color: string; activeCount: number }>
+    items: Array<Omit<TodoItem, 'refs'> & { refs: TodoRef[]; list_name: string; list_color: string }>
+  }> => {
+    const safeLimit = Math.min(Math.max(Math.floor(limit), 1), 100)
+    const owTl = ownerWhereAliased('tl', userId, groupId)
+    const itemParams: (string | number)[] = [...owTl.params]
+    let itemWhere = `${owTl.sql} AND ti.done = 0`
+    if (listId) {
+      itemWhere += ' AND ti.list_id = ?'
+      itemParams.push(listId)
+    }
+
+    const [[listRows], [itemRows]] = await Promise.all([
+      pool.execute<(RowDataPacket & { id: string; name: string; color: string; active_count: number })[]>(
+        `SELECT tl.id, tl.name, tl.color, COUNT(ti.id) AS active_count
+         FROM todo_lists tl
+         LEFT JOIN todo_items ti ON ti.list_id = tl.id AND ti.done = 0
+         WHERE ${owTl.sql}
+         GROUP BY tl.id, tl.name, tl.color, tl.sort_order, tl.created_at
+         ORDER BY tl.sort_order ASC, tl.created_at ASC`,
+        owTl.params
+      ),
+      pool.execute<(TodoItem & { list_name: string; list_color: string })[]>(
+        `SELECT ti.*, tl.name AS list_name, tl.color AS list_color
+         FROM todo_items ti
+         INNER JOIN todo_lists tl ON ti.list_id = tl.id
+         WHERE ${itemWhere}
+         ORDER BY tl.sort_order ASC, ti.sort_order ASC, ti.created_at DESC
+         LIMIT ${safeLimit}`,
+        itemParams
+      ),
+    ])
+
+    const lists = listRows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      color: row.color,
+      activeCount: Number(row.active_count || 0),
+    }))
+    const totalActive = lists.reduce((sum, l) => sum + l.activeCount, 0)
+    const items = itemRows.map(({ refs, ...item }) => ({
+      ...item,
+      refs: parseTodoRefs(refs),
+    }))
+
+    return { totalActive, lists, items }
   },
 }

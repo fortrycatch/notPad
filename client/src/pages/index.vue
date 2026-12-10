@@ -1,17 +1,5 @@
 <template>
-  <v-container class="timeline-page" fluid>
-    <div class="row">
-      <div class="page-head">
-        <!-- <div class="page-icon">
-          <v-icon size="24">mdi-timeline-clock-outline</v-icon>
-        </div> -->
-        <!-- <div>
-          <div class="page-title">时间线</div>
-          <div class="page-subtitle">记录你的每一次创造</div>
-        </div> -->
-      </div>
-    </div>
-
+  <v-container class="workbench-page" fluid>
     <template v-if="!authReady">
       <div class="timeline-skeleton">
         <v-skeleton-loader v-for="i in 5" :key="i" type="list-item-two-line" class="skeleton-item" />
@@ -22,113 +10,148 @@
       <div class="d-none" aria-hidden="true" />
     </template>
 
-    <template v-else-if="loading && items.length === 0">
-      <div class="timeline-skeleton">
-        <v-skeleton-loader v-for="i in 5" :key="i" type="list-item-two-line" class="skeleton-item" />
-      </div>
-    </template>
+    <div v-else class="workbench-grid" :class="{ 'no-capture': !canWrite }">
+      <section v-if="canWrite" class="workbench-capture">
+        <QuickCaptureBox @captured="handleCaptured" />
+      </section>
 
-    <template v-else-if="items.length === 0">
-      <div class="empty-state">
-        <v-icon size="64" color="primary" class="mb-4">mdi-clock-outline</v-icon>
-        <div class="text-h6 mb-2">还没有任何活动</div>
-        <div class="text-body-2 text-medium-emphasis mb-6">
-          创建笔记、上传图片或文件、添加书签，它们都会出现在这里。
-        </div>
-        <div class="d-flex ga-3 flex-wrap justify-center">
-          <v-btn color="primary" prepend-icon="mdi-note-plus" to="/notes">写笔记</v-btn>
-          <v-btn variant="tonal" prepend-icon="mdi-image-plus" to="/image">传图片</v-btn>
-          <v-btn variant="tonal" prepend-icon="mdi-upload" to="/file">传文件</v-btn>
-          <v-btn variant="tonal" prepend-icon="mdi-bookmark-plus-outline" to="/bookmark">书签</v-btn>
-        </div>
-      </div>
-    </template>
+      <aside class="workbench-aside">
+        <HomeTodoWidget />
+      </aside>
 
-    <template v-else>
-      <template v-for="(group, gi) in groupedItems" :key="gi">
-        <div class="date-label">{{ group.label }}</div>
-        <div class="timeline-group">
-          <template
-            v-for="item in group.items"
-            :key="item.type + '-' + item.id"
+      <section class="workbench-timeline">
+        <div class="filter-chips-scroll">
+          <v-chip
+            v-for="opt in filterOptions"
+            :key="opt.value"
+            size="small"
+            :color="activeFilter === opt.value ? 'primary' : undefined"
+            :variant="activeFilter === opt.value ? 'elevated' : 'outlined'"
+            @click="selectFilter(opt.value)"
           >
-            <div v-if="isMurmur(item)" class="murmur-entry" @click="handleClick(item)">
-              <div class="murmur-content">
-                <v-icon size="16" class="murmur-icon">mdi-flash-outline</v-icon>
-                <span class="murmur-text">{{ displayName(item) }}</span>
-              </div>
-              <span class="murmur-time">{{ formatTime(item.created_at) }}</span>
-            </div>
+            {{ opt.label }}
+          </v-chip>
+        </div>
 
-            <div v-else class="timeline-entry" @click="handleClick(item)">
-              <div class="entry-icon" :class="'entry-icon--' + item.type">
-                <v-icon size="20">{{ typeIcon(item) }}</v-icon>
-              </div>
+        <template v-if="loading && items.length === 0">
+          <div class="timeline-skeleton">
+            <v-skeleton-loader v-for="i in 5" :key="i" type="list-item-two-line" class="skeleton-item" />
+          </div>
+        </template>
 
-              <div class="entry-body">
-                <div class="entry-header">
-                  <span class="entry-name">{{ displayName(item) }}</span>
-                  <span class="entry-time">{{ formatTime(item.created_at) }}</span>
+        <template v-else-if="items.length === 0">
+          <div class="empty-state">
+            <v-icon size="48" color="primary" class="mb-3">mdi-clock-outline</v-icon>
+            <div class="text-body-1 text-medium-emphasis">暂无内容</div>
+          </div>
+        </template>
+
+        <template v-else>
+          <template v-for="(group, gi) in groupedItems" :key="gi">
+            <div class="date-label">{{ group.label }}</div>
+            <div class="timeline-group">
+              <template
+                v-for="item in group.items"
+                :key="item.type + '-' + item.id"
+              >
+                <div v-if="isMurmur(item)" class="murmur-entry" @click="handleClick(item)">
+                  <div class="murmur-content">
+                    <v-icon size="16" class="murmur-icon">mdi-flash-outline</v-icon>
+                    <span class="murmur-text">{{ displayName(item) }}</span>
+                  </div>
+                  <span class="murmur-time">{{ formatTime(item.created_at) }}</span>
                 </div>
 
-                <div v-if="item.type === 'note' && item.summary" class="entry-summary">
-                  {{ item.summary }}
-                </div>
+                <div v-else class="timeline-entry" @click="handleClick(item)">
+                  <div class="entry-icon" :class="'entry-icon--' + item.type">
+                    <v-icon size="20">{{ typeIcon(item) }}</v-icon>
+                  </div>
 
-                <div v-if="item.type === 'bookmark' && item.summary" class="entry-summary">
-                  {{ item.summary }}
-                </div>
+                  <div class="entry-body">
+                    <div class="entry-header">
+                      <span class="entry-name">{{ displayName(item) }}</span>
+                      <span class="entry-time">{{ formatTime(item.created_at) }}</span>
+                    </div>
 
-                <div v-if="item.type === 'image' && item.url" class="entry-thumb">
-                  <v-img
-                    :src="imageThumbSrc(item)"
-                    :alt="item.name"
-                    cover
-                    class="thumb-img"
-                  >
-                    <template #placeholder>
-                      <div class="d-flex align-center justify-center fill-height">
-                        <v-progress-circular size="20" width="2" indeterminate color="grey" />
-                      </div>
-                    </template>
-                  </v-img>
-                </div>
+                    <div v-if="item.type === 'note' && cleanNoteSummary(item.summary)" class="entry-summary">
+                      {{ cleanNoteSummary(item.summary) }}
+                    </div>
 
-                <div
-                  v-if="item.type === 'bookmark' && item.bookmark_subtype === 'image' && bookmarkThumbSrc(item)"
-                  class="entry-thumb"
-                >
-                  <v-img
-                    :src="bookmarkThumbSrc(item)"
-                    :alt="item.name"
-                    cover
-                    class="thumb-img"
-                  >
-                    <template #placeholder>
-                      <div class="d-flex align-center justify-center fill-height">
-                        <v-progress-circular size="20" width="2" indeterminate color="grey" />
-                      </div>
-                    </template>
-                  </v-img>
-                </div>
+                    <div v-if="item.type === 'note' && noteImageThumbSrc(item.summary)" class="entry-thumb">
+                      <v-img
+                        :src="noteImageThumbSrc(item.summary)"
+                        :alt="item.name"
+                        cover
+                        class="thumb-img"
+                      >
+                        <template #placeholder>
+                          <div class="d-flex align-center justify-center fill-height">
+                            <v-progress-circular size="20" width="2" indeterminate color="grey" />
+                          </div>
+                        </template>
+                      </v-img>
+                    </div>
 
-                <div v-if="item.size > 0" class="entry-meta">
-                  {{ formatSize(item.size) }}
+                    <div v-if="item.type === 'bookmark' && item.summary" class="entry-summary">
+                      {{ item.summary }}
+                    </div>
+
+                    <div v-if="item.type === 'image' && item.summary" class="entry-summary">
+                      {{ item.summary }}
+                    </div>
+
+                    <div v-if="item.type === 'image' && item.url" class="entry-thumb">
+                      <v-img
+                        :src="imageThumbSrc(item)"
+                        :alt="item.name"
+                        cover
+                        class="thumb-img"
+                      >
+                        <template #placeholder>
+                          <div class="d-flex align-center justify-center fill-height">
+                            <v-progress-circular size="20" width="2" indeterminate color="grey" />
+                          </div>
+                        </template>
+                      </v-img>
+                    </div>
+
+                    <div
+                      v-if="item.type === 'bookmark' && item.bookmark_subtype === 'image' && bookmarkThumbSrc(item)"
+                      class="entry-thumb"
+                    >
+                      <v-img
+                        :src="bookmarkThumbSrc(item)"
+                        :alt="item.name"
+                        cover
+                        class="thumb-img"
+                      >
+                        <template #placeholder>
+                          <div class="d-flex align-center justify-center fill-height">
+                            <v-progress-circular size="20" width="2" indeterminate color="grey" />
+                          </div>
+                        </template>
+                      </v-img>
+                    </div>
+
+                    <div v-if="item.size > 0" class="entry-meta">
+                      {{ formatSize(item.size) }}
+                    </div>
+                  </div>
                 </div>
-              </div>
+              </template>
             </div>
           </template>
-        </div>
-      </template>
 
-      <div v-if="loadingMore" class="timeline-loading">
-        <v-progress-circular size="24" width="2" indeterminate color="primary" />
-        <span class="text-body-2 text-medium-emphasis">加载更多...</span>
-      </div>
-      <div v-else-if="!hasMore" class="timeline-end text-body-2 text-medium-emphasis">
-        没有更多了
-      </div>
-    </template>
+          <div v-if="loadingMore" class="timeline-loading">
+            <v-progress-circular size="24" width="2" indeterminate color="primary" />
+            <span class="text-body-2 text-medium-emphasis">加载更多...</span>
+          </div>
+          <div v-else-if="!hasMore" class="timeline-end text-body-2 text-medium-emphasis">
+            没有更多了
+          </div>
+        </template>
+      </section>
+    </div>
   </v-container>
 
   <ImagePreviewDialog
@@ -138,6 +161,10 @@
     :image-id="previewImageId"
     :image-size="previewImageSize"
     :image-date="previewImageDate"
+    :image-remark="previewImageRemark"
+    @renamed="loadInitial"
+    @remark-updated="loadInitial"
+    @deleted="loadInitial"
   />
 
   <FileDownloadDialog
@@ -160,12 +187,15 @@ import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { useMainStore } from '../store/mainStore'
 import { server } from '../server'
+import QuickCaptureBox from '../components/compose/QuickCaptureBox.vue'
+import HomeTodoWidget from '../components/compose/HomeTodoWidget.vue'
 import ImagePreviewDialog from '../components/compose/ImagePreviewDialog.vue'
 import FileDownloadDialog from '../components/compose/FileDownloadDialog.vue'
 import { formatFileSize } from '../utils/format'
 import { resolveAssetUrl, withOssImageResize } from '../utils/assetUrl'
 
 type BookmarkSubtype = 'url' | 'image' | 'note' | 'file'
+type TimelineFilter = 'all' | 'note' | 'murmur' | 'image' | 'file' | 'bookmark'
 
 interface TimelineItem {
   type: 'note' | 'image' | 'file' | 'bookmark'
@@ -186,11 +216,23 @@ interface TimelineGroup {
 }
 
 const PAGE_SIZE = 30
+const MD_IMAGE_RE = /!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/
+
+const filterOptions: Array<{ value: TimelineFilter; label: string }> = [
+  { value: 'all', label: '全部' },
+  { value: 'note', label: '笔记' },
+  { value: 'murmur', label: '闪念' },
+  { value: 'image', label: '图片' },
+  { value: 'file', label: '文件' },
+  { value: 'bookmark', label: '书签' },
+]
 
 const router = useRouter()
 const mainStore = useMainStore()
 const { authenticated, authReady } = storeToRefs(mainStore)
+const canWrite = computed(() => mainStore.canWriteWorkspace)
 
+const activeFilter = ref<TimelineFilter>('all')
 const items = ref<TimelineItem[]>([])
 const page = ref(0)
 const loading = ref(false)
@@ -198,6 +240,7 @@ const loadingMore = ref(false)
 const hasMore = ref(true)
 const showLoadError = ref(false)
 const loadErrorText = ref('')
+let fetchSeq = 0
 
 const groupedItems = computed<TimelineGroup[]>(() => {
   const now = new Date()
@@ -240,7 +283,23 @@ const toDateKey = (d: Date) => {
   return `${y}-${m}-${day}`
 }
 
-const isMurmur = (item: TimelineItem) => item.type === 'note' && !item.summary
+const isMurmur = (item: TimelineItem) => item.type === 'note' && !item.summary?.trim()
+
+const cleanNoteSummary = (raw: string) => {
+  if (!raw) return ''
+  return raw
+    .replace(/```notecard[\s\S]*?```/g, '[卡片]')
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+const noteImageThumbSrc = (raw: string) => {
+  if (!raw) return ''
+  const match = raw.match(MD_IMAGE_RE)
+  if (!match?.[1]) return ''
+  return withOssImageResize(match[1], 480)
+}
 
 const typeIcon = (item: TimelineItem) => {
   if (item.type === 'bookmark') {
@@ -277,38 +336,47 @@ const formatTime = (dateStr: string) => {
 
 const formatSize = formatFileSize
 
-const fetchPage = async (pageIndex: number): Promise<TimelineItem[]> => {
-  return await server.timeline.query(pageIndex) as TimelineItem[]
+const fetchPage = async (pageIndex: number, filter: TimelineFilter): Promise<TimelineItem[]> => {
+  return await server.timeline.query({ page: pageIndex, type: filter }) as TimelineItem[]
 }
 
 const loadInitial = async () => {
+  const seq = ++fetchSeq
+  const filter = activeFilter.value
   loading.value = true
   page.value = 0
   items.value = []
   hasMore.value = true
 
   try {
-    const data = await fetchPage(0)
+    const data = await fetchPage(0, filter)
+    if (seq !== fetchSeq) return
     items.value = data
     hasMore.value = data.length >= PAGE_SIZE
     page.value = 1
   } catch (err: any) {
+    if (seq !== fetchSeq) return
     console.error('加载时间线失败:', err)
     hasMore.value = false
-    loadErrorText.value = err?.message || '加载时间线失败，请稍后重试'
+    loadErrorText.value = err?.message || '加载失败'
     showLoadError.value = true
   } finally {
-    loading.value = false
+    if (seq === fetchSeq) {
+      loading.value = false
+    }
   }
 }
 
 const loadMore = async () => {
   if (!authenticated.value || !authReady.value) return
-  if (loadingMore.value || !hasMore.value) return
+  if (loading.value || loadingMore.value || !hasMore.value) return
 
+  const seq = fetchSeq
+  const filter = activeFilter.value
   loadingMore.value = true
   try {
-    const data = await fetchPage(page.value)
+    const data = await fetchPage(page.value, filter)
+    if (seq !== fetchSeq) return
     if (data.length === 0) {
       hasMore.value = false
     } else {
@@ -317,12 +385,28 @@ const loadMore = async () => {
       page.value++
     }
   } catch (err: any) {
-    console.error('加载更多时间线失败:', err)
-    loadErrorText.value = err?.message || '加载更多失败，请稍后重试'
+    if (seq !== fetchSeq) return
+    console.error('加载更多失败:', err)
+    loadErrorText.value = err?.message || '加载失败'
     showLoadError.value = true
   } finally {
-    loadingMore.value = false
+    if (seq === fetchSeq) {
+      loadingMore.value = false
+    }
   }
+}
+
+const selectFilter = (filter: TimelineFilter) => {
+  if (activeFilter.value === filter) return
+  activeFilter.value = filter
+  void loadInitial()
+}
+
+const handleCaptured = (payload: { kind: 'murmur' | 'note' | 'image' | 'bookmark' }) => {
+  if (activeFilter.value !== 'all' && activeFilter.value !== payload.kind) {
+    activeFilter.value = 'all'
+  }
+  void loadInitial()
 }
 
 const showImagePreview = ref(false)
@@ -331,6 +415,7 @@ const previewImageName = ref('')
 const previewImageId = ref(0)
 const previewImageSize = ref(0)
 const previewImageDate = ref('')
+const previewImageRemark = ref('')
 
 const showFileDialog = ref(false)
 const fileDialogId = ref(0)
@@ -361,6 +446,7 @@ const handleClick = async (item: TimelineItem) => {
       previewImageId.value = item.ref_id ? Number(item.ref_id) : 0
       previewImageSize.value = 0
       previewImageDate.value = item.created_at
+      previewImageRemark.value = ''
       showImagePreview.value = true
       return
     }
@@ -383,6 +469,7 @@ const handleClick = async (item: TimelineItem) => {
     previewImageId.value = Number(item.id)
     previewImageSize.value = item.size
     previewImageDate.value = item.created_at
+    previewImageRemark.value = item.summary || ''
     showImagePreview.value = true
     return
   }
@@ -449,49 +536,51 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.timeline-page {
-  max-width: 720px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.workbench-page {
+  max-width: 1080px;
+  padding-top: 8px;
   padding-bottom: 48px;
 }
 
-.row {
+.workbench-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-areas:
+    'capture aside'
+    'timeline aside';
+  gap: 16px 24px;
+  align-items: start;
+}
+
+.workbench-grid.no-capture {
+  grid-template-areas: 'timeline aside';
+}
+
+.workbench-capture {
+  grid-area: capture;
+  min-width: 0;
+}
+
+.workbench-aside {
+  grid-area: aside;
+  position: sticky;
+  top: 76px;
+  min-width: 0;
+}
+
+.workbench-timeline {
+  grid-area: timeline;
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
 }
 
-.page-head {
+.filter-chips-scroll {
   display: flex;
   align-items: center;
-  gap: 14px;
-}
-
-.page-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: rgb(var(--v-theme-surface-variant));
-  color: rgb(var(--v-theme-primary));
-  flex-shrink: 0;
-}
-
-.page-title {
-  font-size: 28px;
-  font-weight: 700;
-  line-height: 1.2;
-}
-
-.page-subtitle {
-  margin-top: 4px;
-  color: rgb(var(--v-theme-on-surface-variant));
-  font-size: 14px;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .timeline-skeleton {
@@ -510,17 +599,17 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   text-align: center;
-  min-height: 400px;
-  padding: 32px 24px;
-  border-radius: 20px;
+  min-height: 240px;
+  padding: 24px;
+  border-radius: 16px;
   background: rgb(var(--v-theme-surface));
 }
 
 .date-label {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   color: rgb(var(--v-theme-on-surface-variant));
-  padding: 8px 0 4px;
+  padding: 6px 0 2px;
 }
 
 .timeline-group {
@@ -636,7 +725,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 24px 0;
+  padding: 20px 0;
 }
 
 .murmur-entry {
@@ -683,17 +772,34 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
+@media (max-width: 1080px) {
+  .workbench-page {
+    max-width: 720px;
+  }
+
+  .workbench-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'capture'
+      'aside'
+      'timeline';
+    gap: 14px;
+  }
+
+  .workbench-grid.no-capture {
+    grid-template-areas:
+      'aside'
+      'timeline';
+  }
+
+  .workbench-aside {
+    position: static;
+  }
+}
+
 @media (max-width: 760px) {
-  .timeline-page {
+  .workbench-page {
     padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 48px);
-  }
-
-  .page-title {
-    font-size: 22px;
-  }
-
-  .page-subtitle {
-    display: none;
   }
 
   .timeline-entry {

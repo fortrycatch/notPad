@@ -22,6 +22,7 @@ export const useMainStore = defineStore("main", {
         userAvatar: '' as string,
         userPrimaryColor: '' as string,
         ossPublicHost: localStorage.getItem("ossPublicHost") || '',
+        commandPaletteOpen: false,
     }),
     getters: {
         primaryColor(state): string {
@@ -58,6 +59,16 @@ export const useMainStore = defineStore("main", {
             this.groups = [];
             this.userAvatar = "";
             this.userPrimaryColor = "";
+            this.commandPaletteOpen = false;
+        },
+        openCommandPalette() {
+            this.commandPaletteOpen = true;
+        },
+        closeCommandPalette() {
+            this.commandPaletteOpen = false;
+        },
+        toggleCommandPalette() {
+            this.commandPaletteOpen = !this.commandPaletteOpen;
         },
         setDarkMode(value: boolean) {
             this.darkMode = value;

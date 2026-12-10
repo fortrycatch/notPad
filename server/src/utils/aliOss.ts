@@ -1,24 +1,40 @@
 import OSS from 'ali-oss';
-import config from '../config.js';
+import { getAliOssConfig } from './configHelper.js';
 import { generateUserCode, getUUID } from './userCode.js';
 import { buildContentDisposition } from './contentDisposition.js';
 
 export { buildContentDisposition };
 
-export type OssPathKey = keyof typeof config.aliOss.paths;
+export type OssPathKey = 'image' | 'file';
 
-const publicHost = config.aliOss.publicHost.replace(/\/$/, '');
-export const aliOss = new OSS({
-    accessKeyId: config.aliOss.accessKeyId,
-    accessKeySecret: config.aliOss.accessKeySecret,
-    endpoint: config.aliOss.endpoint,
-    bucket: config.aliOss.bucket,
-    region: config.aliOss.region,
-    authorizationV4: true
-} as any)
+const DEFAULT_OSS_PATHS: Record<OssPathKey, string> = {
+    image: 'image_bed',
+    file: 'file',
+};
 
-export function getObjectPrefix(pathKey: OssPathKey) {
-    return config.aliOss.paths[pathKey];
+const ossConfig = getAliOssConfig();
+const publicHost = (ossConfig.publicHost || '').replace(/\/$/, '');
+
+let ossClient: OSS | null = null;
+
+function getOssClient(): OSS {
+    if (ossClient) return ossClient;
+    if (!ossConfig.accessKeyId || !ossConfig.accessKeySecret || !ossConfig.bucket) {
+        throw new Error('未配置阿里云 OSS（config.aliOss）');
+    }
+    ossClient = new OSS({
+        accessKeyId: ossConfig.accessKeyId,
+        accessKeySecret: ossConfig.accessKeySecret,
+        endpoint: ossConfig.endpoint,
+        bucket: ossConfig.bucket,
+        region: ossConfig.region,
+        authorizationV4: true
+    } as any);
+    return ossClient;
+}
+
+export function getObjectPrefix(pathKey: OssPathKey): string {
+    return ossConfig.paths?.[pathKey] || DEFAULT_OSS_PATHS[pathKey];
 }
 
 export function isOwnedObjectKey(filename: string, ownerId: string, pathKey: OssPathKey): boolean {
@@ -43,7 +59,7 @@ export function getPublicUrl(filename: string) {
 
 export async function getDownloadUrl(ossKey: string, downloadName: string, expires = 300): Promise<string> {
     const disposition = buildContentDisposition(downloadName, ossKey);
-    return await aliOss.signatureUrlV4('GET', expires, {
+    return await getOssClient().signatureUrlV4('GET', expires, {
         queries: {
             'response-content-disposition': disposition
         }
@@ -51,7 +67,7 @@ export async function getDownloadUrl(ossKey: string, downloadName: string, expir
 }
 
 export async function list(userId: string, pathKey: OssPathKey = 'image') {
-    const res = await aliOss.list({
+    const res = await getOssClient().list({
         prefix: getObjectPrefix(pathKey) + '/' + generateUserCode(userId),
     })
     // console.log(res)
@@ -65,7 +81,7 @@ export async function getUploadUrl(
     type: string
 ) {
     const filename = getObjectPrefix(pathKey) + '/' + generateUserCode(userId) + "-" + Date.now() + "-" + getUUID() + suffix
-    const url = await aliOss.signatureUrlV4('PUT', 3600, {
+    const url = await getOssClient().signatureUrlV4('PUT', 3600, {
         headers: {
             'content-type': type
         }
@@ -78,7 +94,7 @@ export async function getUploadUrl(
 
 export async function getInfo(filename: string) {
     try {
-        const res = await aliOss.head(filename)
+        const res = await getOssClient().head(filename)
         return res
     } catch (error) {
         return null
@@ -88,7 +104,7 @@ export async function getInfo(filename: string) {
 export async function deleteObject(filename: string): Promise<void> {
     if (!filename) return
     try {
-        await aliOss.delete(filename)
+        await getOssClient().delete(filename)
     } catch (error: any) {
         if (error?.code === 'NoSuchKey' || error?.status === 404) return
         console.error('删除 OSS 对象失败:', filename, error)
@@ -102,7 +118,7 @@ export async function deleteObjects(filenames: string[]): Promise<void> {
     for (let i = 0; i < valid.length; i += CHUNK) {
         const chunk = valid.slice(i, i + CHUNK)
         try {
-            await aliOss.deleteMulti(chunk, { quiet: true })
+            await getOssClient().deleteMulti(chunk, { quiet: true })
         } catch (error) {
             console.error('批量删除 OSS 对象失败:', error)
         }

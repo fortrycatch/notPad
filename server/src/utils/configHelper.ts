@@ -1,12 +1,70 @@
-import config from '../config.js'
+import rawConfig from '../config.js'
 
-interface AuthConfig {
+export interface DbConfig {
+  host?: string
+  port?: number
+  user?: string
+  password?: string
+  database?: string
+}
+
+export interface AliOssConfig {
+  accessKeyId?: string
+  accessKeySecret?: string
+  endpoint?: string
+  region?: string
+  bucket?: string
+  publicHost?: string
+  paths?: {
+    image?: string
+    file?: string
+  }
+}
+
+export interface JinaConfig {
+  apiKey?: string
+}
+
+export interface AuthConfig {
   allowRegister?: boolean
   tokenTtlDays?: number
 }
 
+export interface AppConfig {
+  port?: number
+  db?: DbConfig
+  aliOss?: AliOssConfig
+  jina?: JinaConfig
+  auth?: AuthConfig
+}
+
+const appConfig = (rawConfig ?? {}) as AppConfig
+
+export function getServerPort(): number {
+  return appConfig.port ?? 4000
+}
+
+export function getDbConfig(): Required<DbConfig> {
+  const db = appConfig.db ?? {}
+  return {
+    host: db.host ?? 'localhost',
+    port: db.port ?? 3306,
+    user: db.user ?? 'root',
+    password: db.password ?? '',
+    database: db.database ?? 'notpad',
+  }
+}
+
+export function getAliOssConfig(): AliOssConfig {
+  return appConfig.aliOss ?? {}
+}
+
+export function getJinaApiKey(): string {
+  return process.env.JINA_API_KEY ?? appConfig.jina?.apiKey ?? ''
+}
+
 function getAuthConfig(): AuthConfig {
-  return (config as { auth?: AuthConfig }).auth ?? {}
+  return appConfig.auth ?? {}
 }
 
 export function isRegistrationAllowed(): boolean {

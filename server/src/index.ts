@@ -1,4 +1,4 @@
-import config from './config.js';
+import { getServerPort } from './utils/configHelper.js';
 import cors from 'cors';
 import { createContext } from './trpc/context.js';
 import appRouter from './router/index.js';
@@ -139,8 +139,9 @@ async function startServer() {
     await initDatabase();
     await userData.ensureDefaultUserIfEmpty();
 
-    app.listen(config.port, () => {
-        console.log(`Server is running on port ${config.port}`);
+    const port = getServerPort();
+    app.listen(port, () => {
+        console.log(`Server is running on port ${port}`);
     });
 }
 

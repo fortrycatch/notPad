@@ -1,16 +1,18 @@
 import mysql from 'mysql2/promise'
 import dotenv from 'dotenv'
-import config from './config.js'
+import { getDbConfig } from './utils/configHelper.js'
 
 // 加载环境变量
 dotenv.config()
 
+const rawDbConfig = getDbConfig()
+
 // 数据库基础连接配置（不绑定特定 database，用于建库和连通性检测）
 const serverDbConfig = {
-  host: config.db.host,
-  port: config.db.port,
-  user: config.db.user,
-  password: config.db.password,
+  host: rawDbConfig.host,
+  port: rawDbConfig.port,
+  user: rawDbConfig.user,
+  password: rawDbConfig.password,
   charset: 'utf8mb4',
   timezone: '+08:00'
 }
@@ -18,7 +20,7 @@ const serverDbConfig = {
 // 数据库配置
 const dbConfig = {
   ...serverDbConfig,
-  database: config.db.database,
+  database: rawDbConfig.database,
 }
 
 // 创建数据库连接池
@@ -66,7 +68,7 @@ async function ensureSchemaConstraints(connection: mysql.PoolConnection) {
   }
 
   try {
-    await connection.execute('ALTER TABLE bookmarks ADD UNIQUE KEY uk_scope_ref (scope_key, type, ref_id)')
+    await connection.execute('ALTER TABLE bookmarks ADD UNIQUE KEY uk_scope_ref (scope_key, type, ref_id(90))')
   } catch (error) {
     if (isMysqlError(error, ['ER_DUP_KEYNAME'], [1061])) {
       // already exists
@@ -77,9 +79,9 @@ async function ensureSchemaConstraints(connection: mysql.PoolConnection) {
     }
   }
 
-  // 兼容已有数据库：为 users.email 补齐唯一索引
+  // 兼容已有数据库：为 users.email 补齐唯一索引（前缀 191 兼容旧版 MySQL utf8mb4 767 字节索引限制）
   try {
-    await connection.execute('ALTER TABLE users ADD UNIQUE KEY uk_email (email)')
+    await connection.execute('ALTER TABLE users ADD UNIQUE KEY uk_email (email(191))')
   } catch (error) {
     if (isMysqlError(error, ['ER_DUP_KEYNAME'], [1061])) {
       // already exists
@@ -127,7 +129,7 @@ export async function initDatabase() {
         INDEX idx_user_id (user_id),
         INDEX idx_group_id (group_id),
         INDEX idx_created_at (created_at),
-        INDEX idx_name (name)
+        INDEX idx_name (name(191))
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
@@ -142,7 +144,7 @@ export async function initDatabase() {
         INDEX idx_user_id (user_id),
         INDEX idx_group_id (group_id),
         INDEX idx_parent_id (parent_id),
-        INDEX idx_name (name),
+        INDEX idx_name (name(191)),
         INDEX idx_created_at (created_at)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
@@ -161,7 +163,7 @@ export async function initDatabase() {
         INDEX idx_user_id (user_id),
         INDEX idx_group_id (group_id),
         INDEX idx_folder_id (folder_id),
-        INDEX idx_name (name),
+        INDEX idx_name (name(191)),
         INDEX idx_created_at (created_at)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
@@ -221,7 +223,7 @@ export async function initDatabase() {
         meta TEXT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        UNIQUE KEY uk_email (email)
+        UNIQUE KEY uk_email (email(191))
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `)
 
@@ -250,7 +252,7 @@ export async function initDatabase() {
         group_id VARCHAR(36) NULL,
         scope_key VARCHAR(80) NOT NULL DEFAULT '',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        UNIQUE KEY uk_scope_ref (scope_key, type, ref_id),
+        UNIQUE KEY uk_scope_ref (scope_key, type, ref_id(90)),
         INDEX idx_user_id (user_id),
         INDEX idx_group_id (group_id),
         INDEX idx_type (type),

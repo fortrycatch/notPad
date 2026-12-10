@@ -952,8 +952,22 @@ watch(() => mainStore.refreshTrigger, async () => {
   void getList()
 })
 
+function consumeUploadQuery() {
+  if (route.query.action === 'upload' && canWrite.value) {
+    openUploadDialog()
+    const nextQuery = { ...route.query }
+    delete nextQuery.action
+    void router.replace({ query: nextQuery })
+  }
+}
+
+watch(() => route.query.action, () => {
+  consumeUploadQuery()
+})
+
 onMounted(() => {
   window.addEventListener('scroll', handleScroll, { passive: true })
+  consumeUploadQuery()
 })
 
 onUnmounted(() => {

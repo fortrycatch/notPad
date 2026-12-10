@@ -171,7 +171,12 @@
           <v-list v-else-if="filteredItems.length > 0" class="todo-items-list" bg-color="transparent">
             <template v-for="(item, i) in filteredItems" :key="item.id">
               <v-divider v-if="i > 0" />
-              <v-list-item class="todo-item" @click="canWrite && openEditItem(item)">
+              <v-list-item
+                class="todo-item"
+                :class="{ 'todo-item--highlighted': highlightedItemId === item.id }"
+                :data-todo-id="item.id"
+                @click="canWrite && openEditItem(item)"
+              >
                 <template #prepend>
                   <v-checkbox-btn
                     :model-value="!!item.done"
@@ -434,8 +439,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
+import { ref, reactive, computed, watch, onMounted, nextTick } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { server } from '../server';
 import { useMainStore } from '../store/mainStore';
 import ResourcePickerDialog from '../components/compose/ResourcePickerDialog.vue';
@@ -444,6 +449,7 @@ import FileDownloadDialog from '../components/compose/FileDownloadDialog.vue';
 import { getFileIcon } from '../utils/format';
 import { resolveAssetUrl, withOssImageResize } from '../utils/assetUrl';
 
+const route = useRoute();
 const router = useRouter();
 const mainStore = useMainStore();
 const canWrite = computed(() => mainStore.canWriteWorkspace);
@@ -499,6 +505,8 @@ const itemsLoading = ref(false);
 const newItemTitle = ref('');
 const statusFilter = ref<'all' | 'active' | 'done'>('all');
 const itemSearch = ref('');
+const highlightedItemId = ref<string | null>(null);
+let highlightTimer: number | null = null;
 const showDeleteItemDialog = ref(false);
 const deletingItemTarget = ref<TodoItem | null>(null);
 const itemDeleting = ref(false);
@@ -659,6 +667,28 @@ function buildTodoRef(payload: { type: string; item: any }): TodoRef | null {
 
 // ─── Data loading ───
 
+function highlightTodoItem(itemId: string) {
+  highlightedItemId.value = itemId;
+  if (highlightTimer) window.clearTimeout(highlightTimer);
+  nextTick(() => {
+    const el = document.querySelector<HTMLElement>(`[data-todo-id="${itemId}"]`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+  highlightTimer = window.setTimeout(() => {
+    highlightedItemId.value = null;
+  }, 2400);
+}
+
+function getQueryListId(): string | null {
+  const q = route.query.list;
+  return typeof q === 'string' && q.trim() ? q : null;
+}
+
+function getQueryItemId(): string | null {
+  const q = route.query.item;
+  return typeof q === 'string' && q.trim() ? q : null;
+}
+
 async function loadLists() {
   listsLoading.value = true;
   try {
@@ -666,9 +696,15 @@ async function loadLists() {
     if (lists.value.length === 0) {
       activeListId.value = null;
     } else {
+      const queryList = getQueryListId();
       const saved = readPersistedTodoListId();
-      activeListId.value =
-        saved && lists.value.some(l => l.id === saved) ? saved : lists.value[0].id;
+      if (queryList && lists.value.some(l => l.id === queryList)) {
+        activeListId.value = queryList;
+      } else if (saved && lists.value.some(l => l.id === saved)) {
+        activeListId.value = saved;
+      } else {
+        activeListId.value = lists.value[0].id;
+      }
     }
   } catch (e: any) { msg(e.message, 'error'); }
   listsLoading.value = false;
@@ -682,6 +718,11 @@ async function loadItems() {
     const data = await server.todo.getList.query(listId) as any;
     if (activeListId.value !== listId) return;
     items.value = data.items as TodoItem[];
+    const targetItem = getQueryItemId();
+    if (targetItem && items.value.some(i => i.id === targetItem)) {
+      statusFilter.value = 'all';
+      highlightTodoItem(targetItem);
+    }
   } catch (e: any) {
     if (activeListId.value !== listId) return;
     msg(e.message, 'error');
@@ -689,6 +730,20 @@ async function loadItems() {
     if (activeListId.value === listId) itemsLoading.value = false;
   }
 }
+
+watch(
+  () => [route.query.list, route.query.item] as const,
+  ([listQ, itemQ]) => {
+    if (typeof listQ === 'string' && listQ && lists.value.some(l => l.id === listQ)) {
+      if (activeListId.value !== listQ) {
+        activeListId.value = listQ;
+      } else if (typeof itemQ === 'string' && itemQ) {
+        statusFilter.value = 'all';
+        highlightTodoItem(itemQ);
+      }
+    }
+  }
+);
 
 watch(activeListId, id => {
   persistActiveTodoListId(id);
@@ -1362,6 +1417,12 @@ async function goRef(r: TodoRef) {
 }
 
 /* ─── Mobile ─── */
+
+.todo-item--highlighted {
+  background: rgba(var(--v-theme-primary), 0.14) !important;
+  border-radius: 12px;
+  transition: background-color 0.35s ease;
+}
 
 @media (max-width: 760px) {
   .page-title {

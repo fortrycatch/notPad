@@ -9,8 +9,10 @@ import setting from './setting.js';
 import group from './group.js';
 import groupChat from './groupChat.js';
 import todo from './todo.js';
-import { timelineData } from '../utils/sqlData.js';
+import { timelineData, globalSearchData, type TimelineFilterType } from '../utils/sqlData.js';
 import { getPublicHost, getPublicUrl } from '../utils/aliOss.js';
+
+const timelineFilterSchema = z.enum(['all', 'note', 'murmur', 'image', 'file', 'bookmark']);
 
 function resolveTimelinePublicUrl(type: string, bookmarkSubtype: string | null, url: string | null): string | null {
     if (!url) return null;
@@ -38,12 +40,52 @@ const appRouter = router({
             ossPublicHost: getPublicHost(),
         }
     }),
-    timeline: needWorkspace.input(z.number().int().min(0).max(1000)).query(async ({ input, ctx }) => {
-        const rows = await timelineData.getTimeline(ctx.user_id!, ctx.group_id, input)
+    timeline: needWorkspace.input(
+        z.union([
+            z.number().int().min(0).max(1000),
+            z.object({
+                page: z.number().int().min(0).max(1000).default(0),
+                type: timelineFilterSchema.optional().default('all'),
+            }),
+        ])
+    ).query(async ({ input, ctx }) => {
+        const page = typeof input === 'number' ? input : input.page;
+        const type: TimelineFilterType = typeof input === 'number' ? 'all' : input.type;
+        const rows = await timelineData.getTimeline(ctx.user_id!, ctx.group_id, page, type)
         return rows.map((row) => ({
             ...row,
             public_url: resolveTimelinePublicUrl(row.type, row.bookmark_subtype, row.url),
         }))
+    }),
+    globalSearch: needWorkspace.input(z.object({
+        query: z.string().trim().min(1).max(200),
+        limitPerType: z.number().int().min(1).max(20).optional().default(6),
+    })).query(async ({ input, ctx }) => {
+        const result = await globalSearchData.search(
+            ctx.user_id!,
+            ctx.group_id,
+            input.query,
+            input.limitPerType
+        );
+        return {
+            notes: result.notes.map((n) => ({
+                ...n,
+                is_murmur: !n.summary || n.summary.trim() === '',
+            })),
+            bookmarks: result.bookmarks.map((b) => ({
+                ...b,
+                public_url: resolveTimelinePublicUrl('bookmark', b.type, b.url),
+            })),
+            files: result.files.map((f) => ({
+                ...f,
+                public_url: getPublicUrl(f.oss_key),
+            })),
+            images: result.images.map((img) => ({
+                ...img,
+                public_url: getPublicUrl(img.url),
+            })),
+            todos: result.todos,
+        };
     }),
     auth,
     notepad,

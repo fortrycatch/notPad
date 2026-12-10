@@ -276,11 +276,14 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import ImageCard from '../components/compose/ImageCard.vue'
 import { server } from '../server'
 import { useMainStore } from '../store/mainStore'
 import { putWithUploadProgress } from '../utils/putWithUploadProgress'
 
+const route = useRoute()
+const router = useRouter()
 const mainStore = useMainStore()
 const canWrite = computed(() => mainStore.canWriteWorkspace)
 
@@ -616,11 +619,25 @@ watch(() => mainStore.refreshTrigger, () => {
   void getList()
 })
 
+function consumeUploadQuery() {
+  if (route.query.action === 'upload' && canWrite.value) {
+    openUploadDialog()
+    const nextQuery = { ...route.query }
+    delete nextQuery.action
+    void router.replace({ query: nextQuery })
+  }
+}
+
+watch(() => route.query.action, () => {
+  consumeUploadQuery()
+})
+
 onMounted(() => {
   document.addEventListener('paste', pasteHandler)
   window.addEventListener('scroll', handleScroll, { passive: true })
   loadTags()
   getList()
+  consumeUploadQuery()
 })
 
 onUnmounted(() => {

@@ -2,7 +2,7 @@ import path from 'node:path';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { router, needWorkspace, needGroupEditor } from '../trpc/trpc.js';
-import { getInfo, getPublicUrl, getUploadUrl, isOwnedObjectKey } from '../utils/aliOss.js';
+import { deleteObject, deleteObjects, getInfo, getPublicUrl, getUploadUrl, isOwnedObjectKey } from '../utils/aliOss.js';
 import { DRIVE_PAGE_SIZE, fileData, fileFolderData, usageStatsData } from '../utils/sqlData.js';
 
 const driveSortSchema = z.enum(['time', 'time_desc', 'name']);
@@ -172,6 +172,82 @@ export default router({
             throw new TRPCError({ code: 'NOT_FOUND', message: '文件夹不存在' });
         }
         return true;
+    }),
+    listAllFolders: needWorkspace.query(async ({ ctx }) => {
+        return await fileFolderData.listAll(ctx.user_id!, ctx.group_id);
+    }),
+    moveFile: needGroupEditor.input(z.object({
+        id: z.number().int().positive(),
+        folder_id: nullableFolderId
+    })).mutation(async ({ input, ctx }) => {
+        await ensureFolderAccessible(input.folder_id, ctx.user_id!, ctx.group_id);
+        const ok = await fileData.moveFile(input.id, input.folder_id, ctx.user_id!, ctx.group_id);
+        if (!ok) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '文件不存在' });
+        }
+        return true;
+    }),
+    moveFolder: needGroupEditor.input(z.object({
+        id: z.string().trim().min(1),
+        parent_id: nullableFolderId
+    })).mutation(async ({ input, ctx }) => {
+        const folder = await fileFolderData.getFolderById(input.id, ctx.user_id!, ctx.group_id);
+        if (!folder) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '文件夹不存在' });
+        }
+        await ensureFolderAccessible(input.parent_id, ctx.user_id!, ctx.group_id);
+        if (input.parent_id) {
+            const subtree = await fileFolderData.getSubtreeFolderIds(input.id, ctx.user_id!, ctx.group_id);
+            if (subtree.includes(input.parent_id)) {
+                throw new TRPCError({ code: 'BAD_REQUEST', message: '不能将文件夹移动到自身或其子目录下' });
+            }
+        }
+        const duplicate = await fileFolderData.findByNameInParent(
+            folder.name,
+            input.parent_id,
+            ctx.user_id!,
+            ctx.group_id,
+            input.id
+        );
+        if (duplicate) {
+            throw new TRPCError({ code: 'CONFLICT', message: '目标目录下已存在同名文件夹' });
+        }
+        const ok = await fileFolderData.moveFolder(input.id, input.parent_id, ctx.user_id!, ctx.group_id);
+        if (!ok) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '文件夹不存在' });
+        }
+        return true;
+    }),
+    deleteFile: needGroupEditor.input(z.object({
+        id: z.number().int().positive()
+    })).mutation(async ({ input, ctx }) => {
+        const deleted = await fileData.deleteFile(input.id, ctx.user_id!, ctx.group_id);
+        if (!deleted) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '文件不存在' });
+        }
+        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_files_count', -1).catch(() => {});
+        usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_files_size', -Number(deleted.size || 0)).catch(() => {});
+        void deleteObject(deleted.oss_key);
+        return { success: true };
+    }),
+    deleteFolder: needGroupEditor.input(z.object({
+        id: z.string().trim().min(1)
+    })).mutation(async ({ input, ctx }) => {
+        const { deletedFiles, deletedFolderCount } = await fileFolderData.deleteFolderTree(
+            input.id,
+            ctx.user_id!,
+            ctx.group_id
+        );
+        if (deletedFolderCount === 0) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '文件夹不存在' });
+        }
+        if (deletedFiles.length > 0) {
+            const totalSize = deletedFiles.reduce((sum, f) => sum + f.size, 0);
+            usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_files_count', -deletedFiles.length).catch(() => {});
+            usageStatsData.increment(ctx.user_id!, ctx.group_id, 'stat_files_size', -totalSize).catch(() => {});
+            void deleteObjects(deletedFiles.map(f => f.oss_key));
+        }
+        return { success: true, deletedFiles: deletedFiles.length, deletedFolders: deletedFolderCount };
     }),
     getDownloadUrl: needWorkspace.input(z.object({
         file_id: z.number().int().positive()

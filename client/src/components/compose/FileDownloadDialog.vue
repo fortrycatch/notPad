@@ -42,12 +42,17 @@
       </v-card-actions>
     </v-card>
   </v-dialog>
+
+  <v-snackbar v-model="snackShow" :color="snackColor" :timeout="2000" location="top">
+    {{ snackText }}
+  </v-snackbar>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { formatFileSize, getFileIcon } from '../../utils/format'
 import { downloadUrl } from '../../utils/download'
+import { copyText } from '../../utils/clipboard'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
@@ -73,10 +78,16 @@ const download = () => {
   downloadUrl(props.fileUrl)
 }
 
-const copyUrl = () => {
-  if (props.fileUrl) {
-    navigator.clipboard.writeText(props.fileUrl)
-  }
+const snackShow = ref(false)
+const snackText = ref('')
+const snackColor = ref('success')
+
+const copyUrl = async () => {
+  if (!props.fileUrl) return
+  const ok = await copyText(props.fileUrl)
+  snackText.value = ok ? '链接已复制' : '复制失败'
+  snackColor.value = ok ? 'success' : 'error'
+  snackShow.value = true
 }
 </script>
 

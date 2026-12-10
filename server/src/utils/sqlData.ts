@@ -815,6 +815,90 @@ export const fileFolderData = {
     const [rows] = await pool.execute<DriveFolder[]>(query, params)
     return rows[0] ?? null
   },
+  listAll: async (userId: string, groupId: string | null = null): Promise<DriveFolder[]> => {
+    const ow = ownerWhere(userId, groupId)
+    const [rows] = await pool.execute<DriveFolder[]>(
+      `SELECT * FROM drive_folders WHERE ${ow.sql} ORDER BY name`,
+      ow.params
+    )
+    return rows
+  },
+  getSubtreeFolderIds: async (rootFolderId: string, userId: string, groupId: string | null = null): Promise<string[]> => {
+    const all = await fileFolderData.listAll(userId, groupId)
+    if (!all.some(f => f.id === rootFolderId)) return []
+    const childrenMap = new Map<string, string[]>()
+    for (const f of all) {
+      if (!f.parent_id) continue
+      let list = childrenMap.get(f.parent_id)
+      if (!list) {
+        list = []
+        childrenMap.set(f.parent_id, list)
+      }
+      list.push(f.id)
+    }
+    const result: string[] = []
+    const visited = new Set<string>()
+    const queue = [rootFolderId]
+    while (queue.length > 0) {
+      const cur = queue.shift()!
+      if (visited.has(cur)) continue
+      visited.add(cur)
+      result.push(cur)
+      const children = childrenMap.get(cur)
+      if (children) {
+        for (const childId of children) {
+          if (!visited.has(childId)) queue.push(childId)
+        }
+      }
+    }
+    return result
+  },
+  moveFolder: async (id: string, targetParentId: string | null, userId: string, groupId: string | null = null): Promise<boolean> => {
+    const ow = ownerWhere(userId, groupId)
+    const [result] = await pool.execute<ResultSetHeader>(
+      `UPDATE drive_folders SET parent_id = ? WHERE id = ? AND ${ow.sql}`,
+      [targetParentId, id, ...ow.params]
+    )
+    return result.affectedRows > 0
+  },
+  deleteFolderTree: async (
+    folderId: string,
+    userId: string,
+    groupId: string | null = null
+  ): Promise<{ deletedFiles: Array<{ oss_key: string; size: number }>; deletedFolderCount: number }> => {
+    const folderIds = await fileFolderData.getSubtreeFolderIds(folderId, userId, groupId)
+    if (folderIds.length === 0) {
+      return { deletedFiles: [], deletedFolderCount: 0 }
+    }
+    const ow = ownerWhere(userId, groupId)
+    const placeholders = folderIds.map(() => '?').join(',')
+    const connection = await pool.getConnection()
+    try {
+      await connection.beginTransaction()
+      const [fileRows] = await connection.execute<DriveFile[]>(
+        `SELECT oss_key, size FROM drive_files WHERE folder_id IN (${placeholders}) AND ${ow.sql}`,
+        [...folderIds, ...ow.params]
+      )
+      await connection.execute<ResultSetHeader>(
+        `DELETE FROM drive_files WHERE folder_id IN (${placeholders}) AND ${ow.sql}`,
+        [...folderIds, ...ow.params]
+      )
+      const [folderResult] = await connection.execute<ResultSetHeader>(
+        `DELETE FROM drive_folders WHERE id IN (${placeholders}) AND ${ow.sql}`,
+        [...folderIds, ...ow.params]
+      )
+      await connection.commit()
+      return {
+        deletedFiles: fileRows.map(r => ({ oss_key: r.oss_key, size: Number(r.size || 0) })),
+        deletedFolderCount: folderResult.affectedRows,
+      }
+    } catch (error) {
+      await connection.rollback()
+      throw error
+    } finally {
+      connection.release()
+    }
+  },
   getBreadcrumbs: async (folderId: string | null, userId: string, groupId: string | null = null): Promise<DriveFolder[]> => {
     if (!folderId) return []
     const breadcrumbs: DriveFolder[] = []
@@ -864,6 +948,24 @@ export const fileData = {
       [name, id, ...ow.params]
     )
     return result.affectedRows > 0
+  },
+  moveFile: async (id: number, folderId: string | null, userId: string, groupId: string | null = null): Promise<boolean> => {
+    const ow = ownerWhere(userId, groupId)
+    const [result] = await pool.execute<ResultSetHeader>(
+      `UPDATE drive_files SET folder_id = ? WHERE id = ? AND ${ow.sql}`,
+      [folderId, id, ...ow.params]
+    )
+    return result.affectedRows > 0
+  },
+  deleteFile: async (id: number, userId: string, groupId: string | null = null): Promise<DriveFile | null> => {
+    const existing = await fileData.getFileById(id, userId, groupId)
+    if (!existing) return null
+    const ow = ownerWhere(userId, groupId)
+    const [result] = await pool.execute<ResultSetHeader>(
+      `DELETE FROM drive_files WHERE id = ? AND ${ow.sql}`,
+      [id, ...ow.params]
+    )
+    return result.affectedRows > 0 ? existing : null
   },
   listByFolder: async (
     userId: string,

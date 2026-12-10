@@ -48,10 +48,10 @@
           />
         </v-btn-toggle>
 
-        <v-btn color="primary" variant="tonal" prepend-icon="mdi-folder-plus" @click="openFolderDialog">
+        <v-btn v-if="canWrite" color="primary" variant="tonal" prepend-icon="mdi-folder-plus" @click="openFolderDialog">
           新建文件夹
         </v-btn>
-        <v-btn color="primary" prepend-icon="mdi-upload" @click="openUploadDialog">
+        <v-btn v-if="canWrite" color="primary" prepend-icon="mdi-upload" @click="openUploadDialog">
           上传文件
         </v-btn>
       </div>
@@ -105,7 +105,7 @@
           <v-list-item-subtitle>{{ formatDate(folder.created_at) }}</v-list-item-subtitle>
           <template #append>
             <div class="file-actions">
-              <v-menu>
+              <v-menu v-if="canWrite">
                 <template #activator="{ props: menuProps }">
                   <v-btn variant="text" icon="mdi-dots-vertical" v-bind="menuProps" @click.stop />
                 </template>
@@ -114,6 +114,17 @@
                     prepend-icon="mdi-pencil-outline"
                     title="重命名"
                     @click="openRenameFolder(folder)"
+                  />
+                  <v-list-item
+                    prepend-icon="mdi-folder-move-outline"
+                    title="移动到"
+                    @click="openMoveFolder(folder)"
+                  />
+                  <v-list-item
+                    prepend-icon="mdi-delete-outline"
+                    title="删除"
+                    base-color="error"
+                    @click="openDeleteFolder(folder)"
                   />
                 </v-list>
               </v-menu>
@@ -150,9 +161,16 @@
                 </template>
                 <v-list density="compact" min-width="160">
                   <v-list-item
+                    v-if="canWrite"
                     prepend-icon="mdi-pencil-outline"
                     title="重命名"
                     @click="openRenameFile(file)"
+                  />
+                  <v-list-item
+                    v-if="canWrite"
+                    prepend-icon="mdi-folder-move-outline"
+                    title="移动到"
+                    @click="openMoveFile(file)"
                   />
                   <v-list-item
                     prepend-icon="mdi-link-variant"
@@ -160,9 +178,17 @@
                     @click="copyFileUrl(file)"
                   />
                   <v-list-item
+                    v-if="canWrite"
                     prepend-icon="mdi-bookmark-plus-outline"
                     title="收藏"
                     @click="openBookmarkForFile(file)"
+                  />
+                  <v-list-item
+                    v-if="canWrite"
+                    prepend-icon="mdi-delete-outline"
+                    title="删除"
+                    base-color="error"
+                    @click="openDeleteFile(file)"
                   />
                 </v-list>
               </v-menu>
@@ -205,11 +231,11 @@
         </v-list>
       </v-menu>
 
-      <v-btn variant="text" prepend-icon="mdi-folder-plus" @click="openFolderDialog">
+      <v-btn v-if="canWrite" variant="text" prepend-icon="mdi-folder-plus" @click="openFolderDialog">
         新建
       </v-btn>
 
-      <v-btn color="primary" prepend-icon="mdi-upload" @click="openUploadDialog">
+      <v-btn v-if="canWrite" color="primary" prepend-icon="mdi-upload" @click="openUploadDialog">
         上传
       </v-btn>
     </div>
@@ -287,6 +313,8 @@
             label="文件夹名称"
             variant="outlined"
             hide-details
+            autofocus
+            @keydown.enter="createFolder"
           />
         </v-card-text>
         <v-card-actions>
@@ -295,6 +323,65 @@
           <v-btn color="primary" :loading="creatingFolder" @click="createFolder">
             创建
           </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="showMoveDialog" max-width="480" scrollable>
+      <v-card>
+        <v-card-title class="dialog-title">移动到</v-card-title>
+        <v-card-text>
+          <div v-if="moveTarget" class="text-body-2 text-medium-emphasis mb-3 text-truncate">
+            将「{{ moveTarget.name }}」移动到：
+          </div>
+          <v-text-field
+            v-model="moveFolderFilter"
+            placeholder="筛选目标文件夹"
+            prepend-inner-icon="mdi-magnify"
+            variant="outlined"
+            density="compact"
+            hide-details
+            class="mb-3"
+          />
+          <div v-if="loadingMoveFolders" class="d-flex justify-center py-6">
+            <v-progress-circular indeterminate color="primary" size="28" />
+          </div>
+          <v-list v-else density="compact" max-height="320" class="move-folder-list">
+            <v-list-item
+              v-for="opt in moveFolderOptions"
+              :key="opt.id ?? '__root'"
+              :active="selectedMoveFolderId === opt.id"
+              :disabled="opt.disabled"
+              prepend-icon="mdi-folder-outline"
+              @click="selectedMoveFolderId = opt.id"
+            >
+              <v-list-item-title>{{ opt.pathLabel }}</v-list-item-title>
+            </v-list-item>
+          </v-list>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn :disabled="moving" @click="showMoveDialog = false">取消</v-btn>
+          <v-btn color="primary" :loading="moving" @click="confirmMove">移动</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="showDeleteDialog" max-width="420">
+      <v-card>
+        <v-card-title class="dialog-title text-error">确认删除</v-card-title>
+        <v-card-text v-if="deleteTarget">
+          <template v-if="deleteTarget.type === 'folder'">
+            确定要删除文件夹「{{ deleteTarget.name }}」吗？该文件夹内的所有子文件夹和文件将被一并删除，此操作不可恢复。
+          </template>
+          <template v-else>
+            确定要删除文件「{{ deleteTarget.name }}」吗？将同时清理云端文件，此操作不可恢复。
+          </template>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn :disabled="deleting" @click="showDeleteDialog = false">取消</v-btn>
+          <v-btn color="error" variant="flat" :loading="deleting" @click="confirmDelete">删除</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -341,9 +428,11 @@ import { server } from '../server'
 import { putWithUploadProgress } from '../utils/putWithUploadProgress'
 import { formatFileSize, formatDate, getFileIcon } from '../utils/format'
 import { downloadUrl } from '../utils/download'
+import { copyText } from '../utils/clipboard'
 import { useMainStore } from '../store/mainStore'
 
 const mainStore = useMainStore()
+const canWrite = computed(() => mainStore.canWriteWorkspace)
 import AddBookmarkDialog from '../components/compose/AddBookmarkDialog.vue'
 
 type SortKey = 'time_desc' | 'time' | 'name'
@@ -402,6 +491,16 @@ const showRenameDialog = ref(false)
 const renameValue = ref('')
 const renaming = ref(false)
 const renameTarget = ref<{ type: 'file'; id: number } | { type: 'folder'; id: string } | null>(null)
+const showDeleteDialog = ref(false)
+const deleting = ref(false)
+const deleteTarget = ref<{ type: 'file'; id: number; name: string } | { type: 'folder'; id: string; name: string } | null>(null)
+const showMoveDialog = ref(false)
+const moving = ref(false)
+const loadingMoveFolders = ref(false)
+const moveTarget = ref<{ type: 'file'; id: number; name: string; currentFolderId: string | null } | { type: 'folder'; id: string; name: string; currentParentId: string | null } | null>(null)
+const allMoveFolders = ref<DriveFolder[]>([])
+const moveFolderFilter = ref('')
+const selectedMoveFolderId = ref<string | null>(null)
 
 const showBookmarkDialog = ref(false)
 const bookmarkFileId = ref('')
@@ -600,12 +699,147 @@ const uploadFile = async () => {
 }
 
 const copyFileUrl = async (file: DriveFile) => {
-  await navigator.clipboard.writeText(file.public_url)
-  showMessage('链接已复制')
+  const ok = await copyText(file.public_url)
+  showMessage(ok ? '链接已复制' : '复制失败')
 }
 
 const downloadFile = (file: DriveFile) => {
   downloadUrl(file.public_url)
+}
+
+const openDeleteFolder = (folder: DriveFolder) => {
+  deleteTarget.value = { type: 'folder', id: folder.id, name: folder.name }
+  showDeleteDialog.value = true
+}
+
+const openDeleteFile = (file: DriveFile) => {
+  deleteTarget.value = { type: 'file', id: file.id, name: file.name }
+  showDeleteDialog.value = true
+}
+
+const confirmDelete = async () => {
+  if (!deleteTarget.value) return
+  deleting.value = true
+  try {
+    if (deleteTarget.value.type === 'file') {
+      await server.file_drive.deleteFile.mutate({ id: deleteTarget.value.id })
+      showMessage('文件已删除')
+    } else {
+      await server.file_drive.deleteFolder.mutate({ id: deleteTarget.value.id })
+      showMessage('文件夹已删除')
+    }
+    showDeleteDialog.value = false
+    deleteTarget.value = null
+    await getList()
+  } catch (error: any) {
+    console.error('删除失败:', error)
+    showMessage(error?.message || '删除失败')
+  } finally {
+    deleting.value = false
+  }
+}
+
+const loadMoveFolders = async () => {
+  loadingMoveFolders.value = true
+  try {
+    allMoveFolders.value = await server.file_drive.listAllFolders.query() as DriveFolder[]
+  } catch (error) {
+    console.error('加载文件夹列表失败:', error)
+    allMoveFolders.value = []
+  } finally {
+    loadingMoveFolders.value = false
+  }
+}
+
+const moveFolderOptions = computed(() => {
+  const map = new Map<string, DriveFolder>()
+  for (const f of allMoveFolders.value) map.set(f.id, f)
+
+  const forbidden = new Set<string>()
+  if (moveTarget.value?.type === 'folder') {
+    const rootId = moveTarget.value.id
+    forbidden.add(rootId)
+    let added = true
+    while (added) {
+      added = false
+      for (const f of allMoveFolders.value) {
+        if (f.parent_id && forbidden.has(f.parent_id) && !forbidden.has(f.id)) {
+          forbidden.add(f.id)
+          added = true
+        }
+      }
+    }
+  }
+
+  const buildPath = (folder: DriveFolder): string => {
+    const parts: string[] = [folder.name]
+    const seen = new Set<string>([folder.id])
+    let pid = folder.parent_id
+    while (pid && !seen.has(pid) && parts.length < 32) {
+      seen.add(pid)
+      const parent = map.get(pid)
+      if (!parent) break
+      parts.unshift(parent.name)
+      pid = parent.parent_id
+    }
+    return `根目录 / ${parts.join(' / ')}`
+  }
+
+  const kw = moveFolderFilter.value.trim().toLowerCase()
+  const opts: Array<{ id: string | null; pathLabel: string; disabled: boolean }> = [
+    { id: null, pathLabel: '根目录', disabled: false },
+    ...allMoveFolders.value.map((f) => ({
+      id: f.id,
+      pathLabel: buildPath(f),
+      disabled: forbidden.has(f.id),
+    })),
+  ]
+
+  if (!kw) return opts
+  return opts.filter((o) => o.pathLabel.toLowerCase().includes(kw))
+})
+
+const openMoveFolder = (folder: DriveFolder) => {
+  moveTarget.value = { type: 'folder', id: folder.id, name: folder.name, currentParentId: folder.parent_id }
+  selectedMoveFolderId.value = folder.parent_id
+  moveFolderFilter.value = ''
+  showMoveDialog.value = true
+  void loadMoveFolders()
+}
+
+const openMoveFile = (file: DriveFile) => {
+  moveTarget.value = { type: 'file', id: file.id, name: file.name, currentFolderId: file.folder_id }
+  selectedMoveFolderId.value = file.folder_id
+  moveFolderFilter.value = ''
+  showMoveDialog.value = true
+  void loadMoveFolders()
+}
+
+const confirmMove = async () => {
+  if (!moveTarget.value) return
+  moving.value = true
+  try {
+    if (moveTarget.value.type === 'file') {
+      await server.file_drive.moveFile.mutate({
+        id: moveTarget.value.id,
+        folder_id: selectedMoveFolderId.value
+      })
+    } else {
+      await server.file_drive.moveFolder.mutate({
+        id: moveTarget.value.id,
+        parent_id: selectedMoveFolderId.value
+      })
+    }
+    showMoveDialog.value = false
+    moveTarget.value = null
+    showMessage('移动成功')
+    await getList()
+  } catch (error: any) {
+    console.error('移动失败:', error)
+    showMessage(error?.message || '移动失败')
+  } finally {
+    moving.value = false
+  }
 }
 
 const openRenameFolder = (folder: DriveFolder) => {

@@ -10,7 +10,14 @@ import { getTokenTtlMs } from './configHelper.js'
 
 function parseMeta(raw: unknown): Record<string, unknown> {
   if (!raw) return {}
-  if (typeof raw === 'string') return JSON.parse(raw)
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw)
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}
+    } catch {
+      return {}
+    }
+  }
   if (typeof raw === 'object') return raw as Record<string, unknown>
   return {}
 }
@@ -27,7 +34,14 @@ export interface TodoRef {
 
 function parseTodoRefs(raw: unknown): TodoRef[] {
   if (!raw) return []
-  const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
+  let parsed: unknown = raw
+  if (typeof raw === 'string') {
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      return []
+    }
+  }
   if (!Array.isArray(parsed)) return []
   return parsed
     .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
@@ -761,11 +775,33 @@ export const fileFolderData = {
     )
     return result.affectedRows > 0
   },
+  findByNameInParent: async (
+    name: string,
+    parentId: string | null,
+    userId: string,
+    groupId: string | null = null,
+    excludeId?: string
+  ): Promise<DriveFolder | null> => {
+    const ow = ownerWhere(userId, groupId)
+    let query = `SELECT * FROM drive_folders WHERE ${ow.sql} AND parent_id <=> ? AND name = ?`
+    const params: Array<string | null> = [...ow.params, parentId, name]
+    if (excludeId) {
+      query += ' AND id <> ?'
+      params.push(excludeId)
+    }
+    query += ' LIMIT 1'
+    const [rows] = await pool.execute<DriveFolder[]>(query, params)
+    return rows[0] ?? null
+  },
   getBreadcrumbs: async (folderId: string | null, userId: string, groupId: string | null = null): Promise<DriveFolder[]> => {
     if (!folderId) return []
     const breadcrumbs: DriveFolder[] = []
+    const visited = new Set<string>()
+    const MAX_DEPTH = 64
     let currentId: string | null = folderId
-    while (currentId) {
+    while (currentId && breadcrumbs.length < MAX_DEPTH) {
+      if (visited.has(currentId)) break
+      visited.add(currentId)
       const folder = await fileFolderData.getFolderById(currentId, userId, groupId)
       if (!folder) break
       breadcrumbs.unshift(folder)
@@ -1080,7 +1116,7 @@ export interface UserSetting extends RowDataPacket {
 export const settingData = {
   getAll: async (userId: string): Promise<Record<string, string>> => {
     const [rows] = await pool.execute<UserSetting[]>(
-      'SELECT k, v FROM user_settings WHERE user_id = ?',
+      "SELECT k, v FROM user_settings WHERE user_id = ? AND k NOT LIKE 'stat\\_%'",
       [userId]
     )
     const result: Record<string, string> = {}
@@ -1113,14 +1149,25 @@ export interface UsageStats {
   files_size: number
 }
 
-const STAT_KEYS = [
-  'stat_notes_count',
-  'stat_bookmarks_count',
-  'stat_images_count',
-  'stat_images_size',
-  'stat_files_count',
-  'stat_files_size',
-] as const
+const STAT_COLUMN_MAP = {
+  stat_notes_count: 'notes_count',
+  stat_bookmarks_count: 'bookmarks_count',
+  stat_images_count: 'images_count',
+  stat_images_size: 'images_size',
+  stat_files_count: 'files_count',
+  stat_files_size: 'files_size',
+} as const
+
+type StatKey = keyof typeof STAT_COLUMN_MAP
+
+interface UsageStatsRow extends RowDataPacket {
+  notes_count: number
+  bookmarks_count: number
+  images_count: number
+  images_size: number
+  files_count: number
+  files_size: number
+}
 
 export const usageStatsData = {
   recalculate: async (userId: string, groupId: string | null = null): Promise<UsageStats> => {
@@ -1141,43 +1188,62 @@ export const usageStatsData = {
       files_size: Number(files[0].total_size),
     }
 
-    const settingsOwner = groupId ?? userId
-    await Promise.all(STAT_KEYS.map(k =>
-      settingData.set(settingsOwner, k, String(stats[k.replace('stat_', '') as keyof UsageStats]))
-    ))
+    const scopeKey = ownerScopeKey(userId, groupId)
+    await pool.execute(
+      `INSERT INTO usage_stats
+        (scope_key, notes_count, bookmarks_count, images_count, images_size, files_count, files_size)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+        notes_count = VALUES(notes_count),
+        bookmarks_count = VALUES(bookmarks_count),
+        images_count = VALUES(images_count),
+        images_size = VALUES(images_size),
+        files_count = VALUES(files_count),
+        files_size = VALUES(files_size)`,
+      [
+        scopeKey,
+        stats.notes_count,
+        stats.bookmarks_count,
+        stats.images_count,
+        stats.images_size,
+        stats.files_count,
+        stats.files_size,
+      ]
+    )
 
     return stats
   },
 
   get: async (userId: string, groupId: string | null = null): Promise<UsageStats> => {
-    const settingsOwner = groupId ?? userId
-    const [rows] = await pool.execute<UserSetting[]>(
-      `SELECT k, v FROM user_settings WHERE user_id = ? AND k IN (${STAT_KEYS.map(() => '?').join(',')})`,
-      [settingsOwner, ...STAT_KEYS]
+    const scopeKey = ownerScopeKey(userId, groupId)
+    const [rows] = await pool.execute<UsageStatsRow[]>(
+      'SELECT notes_count, bookmarks_count, images_count, images_size, files_count, files_size FROM usage_stats WHERE scope_key = ?',
+      [scopeKey]
     )
 
     if (rows.length === 0) {
       return await usageStatsData.recalculate(userId, groupId)
     }
 
-    const map: Record<string, string> = {}
-    for (const row of rows) map[row.k] = row.v
-
+    const row = rows[0]
     return {
-      notes_count: Number(map.stat_notes_count || 0),
-      bookmarks_count: Number(map.stat_bookmarks_count || 0),
-      images_count: Number(map.stat_images_count || 0),
-      images_size: Number(map.stat_images_size || 0),
-      files_count: Number(map.stat_files_count || 0),
-      files_size: Number(map.stat_files_size || 0),
+      notes_count: Number(row.notes_count || 0),
+      bookmarks_count: Number(row.bookmarks_count || 0),
+      images_count: Number(row.images_count || 0),
+      images_size: Number(row.images_size || 0),
+      files_count: Number(row.files_count || 0),
+      files_size: Number(row.files_size || 0),
     }
   },
 
-  increment: async (userId: string, groupId: string | null, key: typeof STAT_KEYS[number], delta: number): Promise<void> => {
-    const settingsOwner = groupId ?? userId
+  increment: async (userId: string, groupId: string | null, key: StatKey, delta: number): Promise<void> => {
+    const col = STAT_COLUMN_MAP[key]
+    if (!col) return
+    const scopeKey = ownerScopeKey(userId, groupId)
+    // 仅在统计行已初始化时做增量更新；尚未初始化时留给下次 get() 全量重算，避免出现部分字段为 0 的脏数据
     await pool.execute(
-      'INSERT INTO user_settings (user_id, k, v) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE v = CAST(CAST(v AS SIGNED) + ? AS CHAR)',
-      [settingsOwner, key, String(delta), delta]
+      `UPDATE usage_stats SET ${col} = GREATEST(0, ${col} + ?) WHERE scope_key = ?`,
+      [delta, scopeKey]
     )
   },
 }
@@ -1281,12 +1347,44 @@ export const groupData = {
     return result.affectedRows > 0
   },
   remove: async (id: string): Promise<boolean> => {
-    await pool.execute('DELETE FROM todo_lists WHERE group_id = ?', [id])
-    await pool.execute('DELETE FROM group_chat_messages WHERE group_id = ?', [id])
-    await pool.execute('DELETE FROM group_members WHERE group_id = ?', [id])
-    await pool.execute('DELETE FROM group_invites WHERE group_id = ?', [id])
-    const [result] = await pool.execute<ResultSetHeader>('DELETE FROM `groups` WHERE id = ?', [id])
-    return result.affectedRows > 0
+    const connection = await pool.getConnection()
+    try {
+      await connection.beginTransaction()
+      await connection.execute(
+        'DELETE FROM note_tag_map WHERE note_id IN (SELECT id FROM notes WHERE group_id = ?) OR tag_id IN (SELECT id FROM note_tags WHERE group_id = ?)',
+        [id, id]
+      )
+      await connection.execute(
+        'DELETE FROM image_tag_map WHERE image_id IN (SELECT id FROM images WHERE group_id = ?) OR tag_id IN (SELECT id FROM image_tags WHERE group_id = ?)',
+        [id, id]
+      )
+      await connection.execute(
+        'DELETE FROM bookmark_tag_map WHERE bookmark_id IN (SELECT id FROM bookmarks WHERE group_id = ?) OR tag_id IN (SELECT id FROM bookmark_tags WHERE group_id = ?)',
+        [id, id]
+      )
+      await connection.execute('DELETE FROM note_tags WHERE group_id = ?', [id])
+      await connection.execute('DELETE FROM image_tags WHERE group_id = ?', [id])
+      await connection.execute('DELETE FROM bookmark_tags WHERE group_id = ?', [id])
+      await connection.execute('DELETE FROM notes WHERE group_id = ?', [id])
+      await connection.execute('DELETE FROM images WHERE group_id = ?', [id])
+      await connection.execute('DELETE FROM drive_files WHERE group_id = ?', [id])
+      await connection.execute('DELETE FROM drive_folders WHERE group_id = ?', [id])
+      await connection.execute('DELETE FROM bookmarks WHERE group_id = ?', [id])
+      await connection.execute('DELETE FROM todo_lists WHERE group_id = ?', [id])
+      await connection.execute('DELETE FROM group_chat_messages WHERE group_id = ?', [id])
+      await connection.execute('DELETE FROM group_members WHERE group_id = ?', [id])
+      await connection.execute('DELETE FROM group_invites WHERE group_id = ?', [id])
+      await connection.execute('DELETE FROM usage_stats WHERE scope_key = ?', [`group:${id}`])
+      await connection.execute('DELETE FROM user_settings WHERE user_id = ?', [id])
+      const [result] = await connection.execute<ResultSetHeader>('DELETE FROM `groups` WHERE id = ?', [id])
+      await connection.commit()
+      return result.affectedRows > 0
+    } catch (error) {
+      await connection.rollback()
+      throw error
+    } finally {
+      connection.release()
+    }
   },
   getMeta: async (id: string): Promise<Record<string, unknown>> => {
     const [rows] = await pool.execute<RowDataPacket[]>(
@@ -1409,12 +1507,20 @@ export const groupChatData = {
   list: async (groupId: string, opts: { beforeId: string | null; limit: number }): Promise<GroupChatMessageWithAvatar[]> => {
     const limit = Math.min(Math.max(opts.limit, 1), 100)
     if (opts.beforeId) {
+      const [cursorRows] = await pool.execute<RowDataPacket[]>(
+        'SELECT created_at, id FROM group_chat_messages WHERE id = ? AND group_id = ? LIMIT 1',
+        [opts.beforeId, groupId]
+      )
+      if (!cursorRows[0]) return []
+      const cursorCreatedAt = cursorRows[0].created_at
+      const cursorId = String(cursorRows[0].id)
       const [rows] = await pool.execute<GroupChatMessageRow[]>(
         `SELECT m.*, u.name AS user_name, u.meta AS user_meta FROM group_chat_messages m
          INNER JOIN users u ON m.user_id = u.id
-         WHERE m.group_id = ? AND m.created_at < (SELECT created_at FROM group_chat_messages WHERE id = ? AND group_id = ?)
-         ORDER BY m.created_at DESC LIMIT ?`,
-        [groupId, opts.beforeId, groupId, limit]
+         WHERE m.group_id = ?
+           AND (m.created_at < ? OR (m.created_at = ? AND m.id < ?))
+         ORDER BY m.created_at DESC, m.id DESC LIMIT ?`,
+        [groupId, cursorCreatedAt, cursorCreatedAt, cursorId, limit]
       )
       return rows.reverse().map(chatRowWithAvatar)
     }
@@ -1422,7 +1528,7 @@ export const groupChatData = {
       `SELECT m.*, u.name AS user_name, u.meta AS user_meta FROM group_chat_messages m
        INNER JOIN users u ON m.user_id = u.id
        WHERE m.group_id = ?
-       ORDER BY m.created_at DESC LIMIT ?`,
+       ORDER BY m.created_at DESC, m.id DESC LIMIT ?`,
       [groupId, limit]
     )
     return rows.reverse().map(chatRowWithAvatar)

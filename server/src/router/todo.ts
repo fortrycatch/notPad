@@ -19,6 +19,14 @@ async function verifyItemOwner(itemId: string, userId: string, groupId: string |
   return item;
 }
 
+function parsePositiveIntId(raw: string, label: string): number {
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num <= 0) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: `无效的${label}ID` });
+  }
+  return num;
+}
+
 async function verifyRefTarget(refType: string, refId: string, userId: string, groupId: string | null): Promise<TodoRef> {
   const ow = ownerWhere(userId, groupId);
   if (refType === 'note') {
@@ -27,9 +35,10 @@ async function verifyRefTarget(refType: string, refId: string, userId: string, g
     return { type: 'note' as const, refId, title: note.title || '未命名笔记' };
   }
   if (refType === 'image') {
+    const imageId = parsePositiveIntId(refId, '图片');
     const [rows] = await pool.execute<RowDataPacket[]>(
       `SELECT id, name, url FROM images WHERE id = ? AND ${ow.sql}`,
-      [Number(refId), ...ow.params]
+      [imageId, ...ow.params]
     );
     if (!rows.length) throw new TRPCError({ code: 'BAD_REQUEST', message: '引用的图片不存在' });
     return {
@@ -40,7 +49,8 @@ async function verifyRefTarget(refType: string, refId: string, userId: string, g
     };
   }
   if (refType === 'file') {
-    const file = await fileData.getFileById(Number(refId), userId, groupId);
+    const fileId = parsePositiveIntId(refId, '文件');
+    const file = await fileData.getFileById(fileId, userId, groupId);
     if (!file) throw new TRPCError({ code: 'BAD_REQUEST', message: '引用的文件不存在' });
     return {
       type: 'file' as const,
@@ -50,7 +60,8 @@ async function verifyRefTarget(refType: string, refId: string, userId: string, g
     };
   }
   if (refType === 'bookmark') {
-    const bookmark = await bookmarkData.getById(Number(refId), userId, groupId);
+    const bookmarkId = parsePositiveIntId(refId, '书签');
+    const bookmark = await bookmarkData.getById(bookmarkId, userId, groupId);
     if (!bookmark) throw new TRPCError({ code: 'BAD_REQUEST', message: '引用的书签不存在' });
     const bookmarkType: NonNullable<TodoRef['bookmarkType']> =
       bookmark.type === 'image' || bookmark.type === 'note' || bookmark.type === 'file'
@@ -136,6 +147,10 @@ export default router({
     sort_order: z.number().int().optional(),
   })).mutation(async ({ ctx, input }) => {
     const { id, ...fields } = input;
+    await verifyListOwner(id, ctx.user_id!, ctx.group_id);
+    if (fields.name === undefined && fields.color === undefined && fields.sort_order === undefined) {
+      return true;
+    }
     const ok = await todoListData.update(id, fields, ctx.user_id!, ctx.group_id);
     if (!ok) throw new TRPCError({ code: 'NOT_FOUND', message: '列表不存在' });
     return true;
@@ -180,6 +195,9 @@ export default router({
     } = { ...rest };
     if (refs !== undefined) {
       fields.refs = await normalizeRefs(refs, ctx.user_id!, ctx.group_id);
+    }
+    if (Object.values(fields).every(v => v === undefined)) {
+      return true;
     }
     const ok = await todoItemData.update(id, fields);
     if (!ok) throw new TRPCError({ code: 'NOT_FOUND', message: '待办不存在' });

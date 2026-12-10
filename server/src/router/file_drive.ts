@@ -90,8 +90,13 @@ export default router({
     })).mutation(async ({ input, ctx }) => {
         await ensureFolderAccessible(input.parent_id, ctx.user_id!, ctx.group_id);
 
-        const siblings = await fileFolderData.listByParent(ctx.user_id!, ctx.group_id, input.parent_id, 'name', input.name, 0);
-        if (siblings.some((folder) => folder.name === input.name)) {
+        const existing = await fileFolderData.findByNameInParent(
+            input.name,
+            input.parent_id,
+            ctx.user_id!,
+            ctx.group_id
+        );
+        if (existing) {
             throw new TRPCError({ code: 'CONFLICT', message: '同级目录下已存在同名文件夹' });
         }
 
@@ -148,6 +153,20 @@ export default router({
         id: z.string().trim().min(1),
         name: z.string().trim().min(1).max(255)
     })).mutation(async ({ input, ctx }) => {
+        const folder = await fileFolderData.getFolderById(input.id, ctx.user_id!, ctx.group_id);
+        if (!folder) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '文件夹不存在' });
+        }
+        const duplicate = await fileFolderData.findByNameInParent(
+            input.name,
+            folder.parent_id,
+            ctx.user_id!,
+            ctx.group_id,
+            input.id
+        );
+        if (duplicate) {
+            throw new TRPCError({ code: 'CONFLICT', message: '同级目录下已存在同名文件夹' });
+        }
         const ok = await fileFolderData.renameFolder(input.id, input.name, ctx.user_id!, ctx.group_id);
         if (!ok) {
             throw new TRPCError({ code: 'NOT_FOUND', message: '文件夹不存在' });

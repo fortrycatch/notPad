@@ -291,6 +291,19 @@ export async function initDatabase() {
     `);
 
     await connection.execute(`
+      CREATE TABLE IF NOT EXISTS usage_stats (
+        scope_key VARCHAR(80) PRIMARY KEY,
+        notes_count INT NOT NULL DEFAULT 0,
+        bookmarks_count INT NOT NULL DEFAULT 0,
+        images_count INT NOT NULL DEFAULT 0,
+        images_size BIGINT NOT NULL DEFAULT 0,
+        files_count INT NOT NULL DEFAULT 0,
+        files_size BIGINT NOT NULL DEFAULT 0,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    await connection.execute(`
       CREATE TABLE IF NOT EXISTS \`groups\` (
         id VARCHAR(36) PRIMARY KEY,
         name VARCHAR(255) NOT NULL,

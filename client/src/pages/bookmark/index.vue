@@ -522,6 +522,9 @@ const fetchList = async () => {
     }) as BookmarkItem[]
     hasMore.value = list.value.length >= 30
     await loadTagsForList(list.value)
+  } catch (err) {
+    console.error('加载书签列表失败:', err)
+    hasMore.value = false
   } finally {
     loading.value = false
     isInitialLoading.value = false
@@ -531,18 +534,21 @@ const fetchList = async () => {
 const loadMore = async () => {
   if (loadingMore.value || !hasMore.value) return
   loadingMore.value = true
-  page.value += 1
+  const nextPage = page.value + 1
   try {
     const more = await server.bookmark.list.query({
-      offset: page.value,
+      offset: nextPage,
       sort: sortKey.value,
       search: search.value,
       tag_id: activeTagId.value,
       type: (typeFilter.value as 'url' | 'image' | 'note' | 'file') ?? null
     }) as BookmarkItem[]
+    page.value = nextPage
     list.value.push(...more)
     hasMore.value = more.length >= 30
     await loadTagsForList(more)
+  } catch (err) {
+    console.error('加载更多书签失败:', err)
   } finally {
     loadingMore.value = false
   }

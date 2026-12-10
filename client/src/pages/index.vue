@@ -147,6 +147,10 @@
     :file-size="fileDialogSize"
     :mime-type="fileDialogMimeType"
   />
+
+  <v-snackbar v-model="showLoadError" color="error" :timeout="3000" location="top">
+    {{ loadErrorText }}
+  </v-snackbar>
 </template>
 
 <script setup lang="ts">
@@ -191,6 +195,8 @@ const page = ref(0)
 const loading = ref(false)
 const loadingMore = ref(false)
 const hasMore = ref(true)
+const showLoadError = ref(false)
+const loadErrorText = ref('')
 
 const groupedItems = computed<TimelineGroup[]>(() => {
   const now = new Date()
@@ -280,11 +286,19 @@ const loadInitial = async () => {
   items.value = []
   hasMore.value = true
 
-  const data = await fetchPage(0)
-  items.value = data
-  hasMore.value = data.length >= PAGE_SIZE
-  page.value = 1
-  loading.value = false
+  try {
+    const data = await fetchPage(0)
+    items.value = data
+    hasMore.value = data.length >= PAGE_SIZE
+    page.value = 1
+  } catch (err: any) {
+    console.error('加载时间线失败:', err)
+    hasMore.value = false
+    loadErrorText.value = err?.message || '加载时间线失败，请稍后重试'
+    showLoadError.value = true
+  } finally {
+    loading.value = false
+  }
 }
 
 const loadMore = async () => {
@@ -292,15 +306,22 @@ const loadMore = async () => {
   if (loadingMore.value || !hasMore.value) return
 
   loadingMore.value = true
-  const data = await fetchPage(page.value)
-  if (data.length === 0) {
-    hasMore.value = false
-  } else {
-    items.value.push(...data)
-    hasMore.value = data.length >= PAGE_SIZE
-    page.value++
+  try {
+    const data = await fetchPage(page.value)
+    if (data.length === 0) {
+      hasMore.value = false
+    } else {
+      items.value.push(...data)
+      hasMore.value = data.length >= PAGE_SIZE
+      page.value++
+    }
+  } catch (err: any) {
+    console.error('加载更多时间线失败:', err)
+    loadErrorText.value = err?.message || '加载更多失败，请稍后重试'
+    showLoadError.value = true
+  } finally {
+    loadingMore.value = false
   }
-  loadingMore.value = false
 }
 
 const showImagePreview = ref(false)

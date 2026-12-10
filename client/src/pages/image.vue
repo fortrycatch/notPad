@@ -694,23 +694,9 @@ onUnmounted(() => {
   .desktop-toolbar {
     display: none;
   }
-}
 
-@media (max-width: 760px) {
   .images-page {
     padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 104px);
-  }
-
-  .row {
-    align-items: flex-start;
-  }
-
-  .page-title {
-    font-size: 24px;
-  }
-
-  .page-subtitle {
-    display: none;
   }
 
   .mobile-toolbar {
@@ -733,6 +719,20 @@ onUnmounted(() => {
   .mobile-toolbar > * {
     flex: 1 1 auto;
     min-width: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  .row {
+    align-items: flex-start;
+  }
+
+  .page-title {
+    font-size: 24px;
+  }
+
+  .page-subtitle {
+    display: none;
   }
 }
 </style>

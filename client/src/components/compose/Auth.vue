@@ -279,6 +279,7 @@ const switchMode = () => {
 
 .auth-container {
     width: 400px;
+    max-width: calc(100vw - 32px);
     min-height: 300px;
     background-color: rgb(var(--v-theme-surface));
     color: rgb(var(--v-theme-on-surface));

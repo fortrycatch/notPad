@@ -33,6 +33,11 @@ export const useMainStore = defineStore("main", {
         },
         activeGroup: (state) => state.groups.find(g => g.id === state.activeGroupId) ?? null,
         isGroupContext: (state) => state.activeGroupId !== null,
+        canWriteWorkspace(state): boolean {
+            if (!state.activeGroupId) return true;
+            const g = state.groups.find(item => item.id === state.activeGroupId);
+            return Boolean(g && ['owner', 'admin', 'editor'].includes(g.role));
+        },
     },
     actions: {
         triggerRefresh() {

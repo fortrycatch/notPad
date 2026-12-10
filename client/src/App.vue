@@ -79,6 +79,13 @@ onMounted(async () => {
 	}
 });
 
+async function handleLogout() {
+	try {
+		await server.auth.logout.mutate();
+	} catch { /* ignore network errors during logout */ }
+	mainStore.handleUnauthorized();
+}
+
 watch(() => mainStore.authenticated, (val) => {
 	if (!val) return;
 	if (skipNextAuthWatch) {
@@ -115,6 +122,15 @@ watch(() => mainStore.authenticated, (val) => {
 						to="/setting"
 						link
 					/>
+					<template v-if="mainStore.authenticated">
+						<v-divider class="my-1" />
+						<v-list-item
+							prepend-icon="mdi-logout"
+							title="退出登录"
+							base-color="error"
+							@click="handleLogout"
+						/>
+					</template>
 				</v-list>
 			</v-menu>
 		</template>

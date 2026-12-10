@@ -241,9 +241,16 @@ export default router({
                   created_at: t.created_at,
                   used_at: t.used_at,
                   user_agent: t.user_agent ?? null,
-                  alias: t.alias ?? null
+                  alias: t.alias ?? null,
+                  is_current: ctx.tokenHash !== null && t.token === ctx.tokenHash
               }))
             : [];
+    }),
+    logout: needAuth.mutation(async ({ ctx }) => {
+        if (ctx.tokenHash) {
+            await tokenData.deleteTokenByHash(ctx.tokenHash);
+        }
+        return { success: true };
     }),
     setTokenAlias: needAuth
         .input(

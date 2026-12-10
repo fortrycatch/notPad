@@ -5,6 +5,17 @@
         <v-card variant="elevated" elevation="1">
           <v-card-item>
             <v-card-title class="text-title-md">个人资料</v-card-title>
+            <template #append>
+              <v-btn
+                color="error"
+                variant="tonal"
+                size="small"
+                prepend-icon="mdi-logout"
+                @click="logoutDialog = true"
+              >
+                退出登录
+              </v-btn>
+            </template>
           </v-card-item>
           <v-divider />
           <v-card-text
@@ -140,8 +151,17 @@
                   </v-tooltip>
                 </template>
 
-                <v-list-item-title class="text-body-1 font-weight-medium">
-                  {{ token.alias || "未命名会话" }}
+                <v-list-item-title class="text-body-1 font-weight-medium d-flex align-center ga-2">
+                  <span>{{ token.alias || "未命名会话" }}</span>
+                  <v-chip
+                    v-if="token.is_current"
+                    size="x-small"
+                    color="success"
+                    variant="tonal"
+                    label
+                  >
+                    当前设备
+                  </v-chip>
                 </v-list-item-title>
                 <v-list-item-subtitle>
                   <div class="d-flex flex-wrap align-center ga-2 mt-1">
@@ -261,6 +281,31 @@
       </v-card>
     </v-dialog>
 
+    <!-- Material 对话框：退出登录 -->
+    <v-dialog v-model="logoutDialog" max-width="400" scrim-opacity="0.32">
+      <v-card>
+        <v-card-item>
+          <v-card-title class="text-title-lg">确认退出登录？</v-card-title>
+          <v-card-subtitle class="text-body-2 text-wrap">
+            将注销当前设备的登录会话并返回登录页。
+          </v-card-subtitle>
+        </v-card-item>
+        <v-divider />
+        <v-card-actions class="px-4 py-3">
+          <v-spacer />
+          <v-btn variant="text" @click="logoutDialog = false">取消</v-btn>
+          <v-btn
+            color="error"
+            variant="flat"
+            :loading="loggingOut"
+            @click="confirmLogout"
+          >
+            退出登录
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <v-snackbar v-model="snackbar.show" :color="snackbar.color" :timeout="4000">
       {{ snackbar.text }}
       <template #actions>
@@ -287,6 +332,7 @@ type TokenRow = {
   used_at: string | Date | null;
   user_agent: string | null;
   alias: string | null;
+  is_current?: boolean;
 };
 
 type DeviceHint = {
@@ -362,6 +408,8 @@ const renameDraft = ref("");
 
 const revokeDialog = ref(false);
 const revokeTarget = ref<string | null>(null);
+const logoutDialog = ref(false);
+const loggingOut = ref(false);
 
 const snackbar = reactive({
   show: false,
@@ -491,18 +539,34 @@ async function confirmRename() {
 async function confirmRevoke() {
   const tokenHash = revokeTarget.value;
   if (!tokenHash) return;
+  const revokingCurrent = tokens.value.some(t => t.token === tokenHash && t.is_current);
   revoking.value = tokenHash;
   try {
     await server.auth.revokeToken.mutate({ tokenHash });
-    showMsg("会话已移除");
     revokeDialog.value = false;
     revokeTarget.value = null;
+    if (revokingCurrent) {
+      mainStore.handleUnauthorized();
+      return;
+    }
+    showMsg("会话已移除");
     await refreshTokens();
   } catch (error: any) {
     console.error(error);
     showMsg(error.message || "删除失败", "error");
   } finally {
     revoking.value = null;
+  }
+}
+
+async function confirmLogout() {
+  loggingOut.value = true;
+  try {
+    await server.auth.logout.mutate();
+  } catch { /* ignore network errors */ } finally {
+    loggingOut.value = false;
+    logoutDialog.value = false;
+    mainStore.handleUnauthorized();
   }
 }
 

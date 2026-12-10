@@ -18,7 +18,7 @@
           <v-card-text v-else>
             <div class="d-flex flex-column align-center mb-4">
               <v-avatar size="80" :color="userMeta.avatar ? undefined : 'primary'" variant="tonal" class="cursor-pointer" @click="avatarPicker = true">
-                <v-img v-if="userMeta.avatar" :src="(userMeta.avatar as string) + '?x-oss-process=image/resize,w_200'" />
+                <v-img v-if="userMeta.avatar" :src="withOssImageResize(userMeta.avatar as string, 200)" />
                 <v-icon v-else size="36">mdi-account</v-icon>
               </v-avatar>
               <v-btn variant="text" size="small" class="mt-1" @click="avatarPicker = true">更换头像</v-btn>
@@ -279,6 +279,7 @@ import ImagePickerDialog from "../components/compose/ImagePickerDialog.vue";
 import UsageStatsCard from "../components/compose/UsageStatsCard.vue";
 import { bumpUserProfileDisplay } from "../utils/userProfileSync";
 import { useMainStore } from "../store/mainStore";
+import { withOssImageResize } from "../utils/assetUrl";
 
 type TokenRow = {
   token: string;

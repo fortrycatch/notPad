@@ -352,12 +352,12 @@ import ResourcePickerDialog from '../components/compose/ResourcePickerDialog.vue
 import ImagePreviewDialog from '../components/compose/ImagePreviewDialog.vue';
 import FileDownloadDialog from '../components/compose/FileDownloadDialog.vue';
 import { getFileIcon } from '../utils/format';
+import { resolveAssetUrl, withOssImageResize } from '../utils/assetUrl';
 
 const router = useRouter();
 const mainStore = useMainStore();
 
 const TODO_ACTIVE_LIST_PREFIX = 'todoActiveListId:';
-const IMAGE_HOST = 'https://monika.jkloli.net/';
 
 function todoActiveListStorageKey(): string {
   return TODO_ACTIVE_LIST_PREFIX + (mainStore.activeGroupId ?? '__personal');
@@ -446,24 +446,19 @@ function appendRef(refs: TodoRef[], ref: TodoRef) {
 }
 
 function getTodoImageUrl(url: string) {
-  return `${IMAGE_HOST}${url}`;
+  return resolveAssetUrl(url);
 }
 
 function getTodoImageThumb(url: string) {
-  return `${getTodoImageUrl(url)}?x-oss-process=image/resize,w_80`;
+  return withOssImageResize(url, 80);
 }
 
 function resolveBookmarkImageUrl(url: string) {
-  const trimmed = url.trim();
-  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
-  return IMAGE_HOST + trimmed.replace(/^\//, '');
+  return resolveAssetUrl(url);
 }
 
 function getBookmarkImageThumb(url: string) {
-  const full = resolveBookmarkImageUrl(url);
-  if (!full.includes('monika.jkloli.net')) return full;
-  const sep = full.includes('?') ? '&' : '?';
-  return `${full}${sep}x-oss-process=image/resize,w_80`;
+  return withOssImageResize(url, 80);
 }
 
 function refThumbSrc(ref: TodoRef): string | null {

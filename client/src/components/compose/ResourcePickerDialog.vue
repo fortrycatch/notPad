@@ -125,7 +125,7 @@
                 @click="selectImage(image)"
               >
                 <v-img
-                  :src="getImageUrl(image.url)"
+                  :src="getImageThumbUrl(image)"
                   :alt="image.name"
                   class="image-item__preview"
                   cover
@@ -447,6 +447,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { trpc } from '../../trpc'
 import { putWithUploadProgress } from '../../utils/putWithUploadProgress'
 import { formatFileSize, formatDate, getFileIcon } from '../../utils/format'
+import { withOssImageResize } from '../../utils/assetUrl'
 
 type ResourceTab = 'image' | 'note' | 'file' | 'bookmark'
 type ResourceSort = 'time_desc' | 'time' | 'name'
@@ -460,6 +461,7 @@ interface ImageItem {
   id?: number
   name: string
   url: string
+  public_url?: string
   size: number
   created_at: string | Date
   remark?: string
@@ -518,7 +520,6 @@ const emit = defineEmits<{
   ): void
 }>()
 
-const IMAGE_HOST = 'https://monika.jkloli.net/'
 const NOTE_PAGE_SIZE = 30
 const IMAGE_PAGE_SIZE = 30
 const BOOKMARK_PAGE_SIZE = 30
@@ -656,7 +657,7 @@ const getSelectedFile = (source: File | File[] | null) => {
   return source
 }
 
-const getImageUrl = (url: string) => `${IMAGE_HOST}${url}`
+const getImageThumbUrl = (image: ImageItem) => withOssImageResize(image.url, 480, image.public_url)
 
 const getBaseName = (fullName: string) => fullName.split('/').pop() || fullName
 
@@ -975,6 +976,7 @@ const uploadImage = async () => {
       id: added.insertId,
       name: file.name,
       url: uploadUrl.filename,
+      public_url: uploadUrl.public_url,
       size: file.size,
       created_at: new Date().toISOString()
     }

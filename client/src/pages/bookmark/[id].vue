@@ -128,6 +128,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { server } from '../../server'
 import { formatDate } from '../../utils/format'
 import { sanitizeSafeUrl } from '../../utils/url'
+import { withOssImageResize } from '../../utils/assetUrl'
 
 interface BookmarkDetail {
   id: number
@@ -143,20 +144,7 @@ interface BookmarkDetail {
 const route = useRoute()
 const router = useRouter()
 
-const IMAGE_HOST = 'https://monika.jkloli.net/'
-
-const resolveImageBookmarkUrl = (url: string) => {
-  const t = url.trim()
-  if (t.startsWith('http://') || t.startsWith('https://')) return t
-  return IMAGE_HOST + t.replace(/^\//, '')
-}
-
-const imageBookmarkDetailSrc = (url: string) => {
-  const full = resolveImageBookmarkUrl(url)
-  if (!full.includes('monika.jkloli.net')) return full
-  const sep = full.includes('?') ? '&' : '?'
-  return `${full}${sep}x-oss-process=image/resize,w_960`
-}
+const imageBookmarkDetailSrc = (url: string) => withOssImageResize(url, 960)
 
 const bookmark = ref<BookmarkDetail | null>(null)
 const loading = ref(true)

@@ -3,6 +3,7 @@ import { computed, ref, watch, onMounted } from 'vue';
 import { useMainStore } from '../../store/mainStore';
 import { server } from '../../server';
 import { userProfileDisplayTick } from '../../utils/userProfileSync';
+import { withOssImageResize } from '../../utils/assetUrl';
 
 const mainStore = useMainStore();
 
@@ -55,7 +56,7 @@ function switchTo(groupId: string | null) {
 			>
 				<template #prepend>
 					<v-avatar size="28" :color="activeAvatar ? undefined : (mainStore.activeGroup ? 'secondary' : 'primary')" variant="tonal" class="mr-2">
-						<v-img v-if="activeAvatar" :src="activeAvatar + '?x-oss-process=image/resize,w_80'" />
+						<v-img v-if="activeAvatar" :src="withOssImageResize(activeAvatar, 80)" />
 						<v-icon v-else size="16">{{ mainStore.activeGroup ? 'mdi-account-group' : 'mdi-account' }}</v-icon>
 					</v-avatar>
 				</template>
@@ -78,7 +79,7 @@ function switchTo(groupId: string | null) {
 			>
 				<template #prepend>
 					<v-avatar size="24" :color="userAvatarUrl ? undefined : 'primary'" variant="tonal" class="mr-2">
-						<v-img v-if="userAvatarUrl" :src="userAvatarUrl + '?x-oss-process=image/resize,w_80'" />
+						<v-img v-if="userAvatarUrl" :src="withOssImageResize(userAvatarUrl, 80)" />
 						<v-icon v-else size="14">mdi-account</v-icon>
 					</v-avatar>
 				</template>
@@ -96,7 +97,7 @@ function switchTo(groupId: string | null) {
 			>
 				<template #prepend>
 					<v-avatar size="24" :color="g.avatar ? undefined : 'secondary'" variant="tonal" class="mr-2">
-						<v-img v-if="g.avatar" :src="g.avatar + '?x-oss-process=image/resize,w_80'" />
+						<v-img v-if="g.avatar" :src="withOssImageResize(g.avatar, 80)" />
 						<v-icon v-else size="14">mdi-account-group</v-icon>
 					</v-avatar>
 				</template>

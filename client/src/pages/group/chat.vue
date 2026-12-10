@@ -3,6 +3,7 @@ import { ref, watch, onMounted, onUnmounted, nextTick, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useMainStore } from '../../store/mainStore';
 import { server } from '../../server';
+import { withOssImageResize } from '../../utils/assetUrl';
 
 type ChatMsg = {
   id: string;
@@ -14,14 +15,8 @@ type ChatMsg = {
   created_at: string;
 };
 
-const IMAGE_HOST = 'https://monika.jkloli.net/';
-
 function avatarThumb(url: string | undefined) {
-  const u = (url || '').trim();
-  if (!u) return '';
-  const full = u.startsWith('http') ? u : IMAGE_HOST + u;
-  const sep = full.includes('?') ? '&' : '?';
-  return `${full}${sep}x-oss-process=image/resize,w_80`;
+  return withOssImageResize(url, 80);
 }
 
 const mainStore = useMainStore();

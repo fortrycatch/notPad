@@ -1,7 +1,7 @@
 <template>
   <v-card class="image-card" elevation="2" hover @click="showPreview = true">
     <v-img
-      :src="imageUrl + '?x-oss-process=image/resize,w_640'"
+      :src="thumbUrl"
       :alt="image.name"
       cover
       class="image-preview"
@@ -41,6 +41,7 @@
 import { computed, ref } from 'vue'
 import ImagePreviewDialog from './ImagePreviewDialog.vue'
 import { formatFileSize, formatDate } from '../../utils/format'
+import { resolveAssetUrl, withOssImageResize } from '../../utils/assetUrl'
 
 interface TagItem {
   id: number
@@ -57,8 +58,8 @@ const emit = defineEmits<{
   (e: 'tagChanged'): void
 }>()
 
-const IMAGE_HOST = 'https://monika.jkloli.net/'
-const imageUrl = IMAGE_HOST + props.image.url
+const imageUrl = computed(() => resolveAssetUrl(props.image.url, props.image.public_url))
+const thumbUrl = computed(() => withOssImageResize(props.image.url, 640, props.image.public_url))
 const showPreview = ref(false)
 
 const baseName = computed(() => {

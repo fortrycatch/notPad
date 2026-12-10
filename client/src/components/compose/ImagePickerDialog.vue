@@ -34,11 +34,11 @@
             v-for="img in images"
             :key="img.id"
             class="image-grid-item"
-            :class="{ selected: selectedUrl === fullUrl(img.url) }"
-            @click="selectedUrl = fullUrl(img.url)"
+            :class="{ selected: selectedUrl === fullUrl(img) }"
+            @click="selectedUrl = fullUrl(img)"
           >
             <v-img
-              :src="fullUrl(img.url) + '?x-oss-process=image/resize,w_200'"
+              :src="thumbUrl(img)"
               cover
               aspect-ratio="1"
               class="rounded"
@@ -50,7 +50,7 @@
               </template>
             </v-img>
             <v-icon
-              v-if="selectedUrl === fullUrl(img.url)"
+              v-if="selectedUrl === fullUrl(img)"
               class="check-badge"
               color="primary"
               size="22"
@@ -77,8 +77,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { server } from '../../server'
-
-const IMAGE_HOST = 'https://monika.jkloli.net/'
+import { resolveAssetUrl, withOssImageResize } from '../../utils/assetUrl'
 
 const props = defineProps<{ modelValue: boolean; currentUrl?: string }>()
 const emit = defineEmits<{
@@ -90,7 +89,7 @@ const open = ref(props.modelValue)
 watch(() => props.modelValue, v => { open.value = v })
 watch(open, v => emit('update:modelValue', v))
 
-type ImageItem = { id: number; url: string; name: string }
+type ImageItem = { id: number; url: string; public_url?: string; name: string }
 const images = ref<ImageItem[]>([])
 const search = ref('')
 const loading = ref(false)
@@ -100,9 +99,12 @@ const selectedUrl = ref(props.currentUrl ?? '')
 
 watch(() => props.currentUrl, v => { selectedUrl.value = v ?? '' })
 
-function fullUrl(url: string) {
-  if (url.startsWith('http')) return url
-  return IMAGE_HOST + url
+function fullUrl(img: ImageItem) {
+  return resolveAssetUrl(img.url, img.public_url)
+}
+
+function thumbUrl(img: ImageItem) {
+  return withOssImageResize(img.url, 200, img.public_url)
 }
 
 async function fetchImages(reset = false) {

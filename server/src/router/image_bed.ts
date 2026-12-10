@@ -1,6 +1,6 @@
 import { router, needWorkspace, needGroupEditor } from '../trpc/trpc.js';
 import { z } from 'zod';
-import { getInfo, getUploadUrl, isOwnedObjectKey } from '../utils/aliOss.js';
+import { getInfo, getPublicUrl, getUploadUrl, isOwnedObjectKey } from '../utils/aliOss.js';
 import { TRPCError } from '@trpc/server';
 import { imageData, imageTagData, usageStatsData } from '../utils/sqlData.js';
 
@@ -27,7 +27,11 @@ export default router({
         if (type[0] !== 'image') {
             throw new TRPCError({ code: 'BAD_REQUEST', message: '类型错误' });
         }
-        return await getUploadUrl(ctx.group_id ?? ctx.user_id!, 'image', mimeToExtension(input.type), input.type);
+        const upload = await getUploadUrl(ctx.group_id ?? ctx.user_id!, 'image', mimeToExtension(input.type), input.type);
+        return {
+            ...upload,
+            public_url: getPublicUrl(upload.filename),
+        };
     }),
     addImage: needGroupEditor.input(z.object({
         name: z.string(),
@@ -64,7 +68,7 @@ export default router({
         search: z.string().optional(),
         tag_id: z.number().int().positive().nullable().optional()
     })).query(async ({ input, ctx }) => {
-        return await imageData.getImageList(
+        const images = await imageData.getImageList(
             ctx.user_id!,
             ctx.group_id,
             input.offset,
@@ -72,6 +76,10 @@ export default router({
             input.search || '',
             input.tag_id ?? null
         )
+        return images.map((img) => ({
+            ...img,
+            public_url: getPublicUrl(img.url),
+        }))
     }),
     listTags: needWorkspace.query(async ({ ctx }) => {
         return await imageTagData.list(ctx.user_id!, ctx.group_id)

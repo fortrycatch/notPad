@@ -48,7 +48,15 @@ async function loadUserProfile() {
 	} catch { /* noop */ }
 }
 
+async function loadPublicConfig() {
+	try {
+		const cfg = await server.publicConfig.query();
+		mainStore.setOssPublicHost(cfg.ossPublicHost || '');
+	} catch { /* noop */ }
+}
+
 onMounted(async () => {
+	void loadPublicConfig();
 	try {
 		const result = await server.auth.verifyToken.query(mainStore.token);
 		if (!result.ok) {

@@ -401,6 +401,7 @@ import ImagePreviewDialog from '../../components/compose/ImagePreviewDialog.vue'
 import FileDownloadDialog from '../../components/compose/FileDownloadDialog.vue'
 import { formatDate } from '../../utils/format'
 import { sanitizeSafeUrl } from '../../utils/url'
+import { resolveAssetUrl, withOssImageResize } from '../../utils/assetUrl'
 
 interface BookmarkItem {
   id: number
@@ -416,8 +417,6 @@ interface TagItem {
   id: number
   name: string
 }
-
-const IMAGE_HOST = 'https://monika.jkloli.net/'
 
 const router = useRouter()
 const mainStore = useMainStore()
@@ -495,19 +494,9 @@ const isUrl = (s: string) => {
 
 const truncate = (s: string, max: number) => s.length > max ? s.slice(0, max) + '...' : s
 
-const resolveImageBookmarkUrl = (url: string) => {
-  const t = url.trim()
-  if (t.startsWith('http://') || t.startsWith('https://')) return t
-  return IMAGE_HOST + t.replace(/^\//, '')
-}
+const resolveImageBookmarkUrl = (url: string) => resolveAssetUrl(url)
 
-/** 图床 OSS 缩略图；非 monika 域名则直接用原 URL */
-const imageBookmarkThumbSrc = (url: string) => {
-  const full = resolveImageBookmarkUrl(url)
-  if (!full.includes('monika.jkloli.net')) return full
-  const sep = full.includes('?') ? '&' : '?'
-  return `${full}${sep}x-oss-process=image/resize,w_480`
-}
+const imageBookmarkThumbSrc = (url: string) => withOssImageResize(url, 480)
 
 const openExternalUrl = (url: string) => {
   const safe = sanitizeSafeUrl(url, false)

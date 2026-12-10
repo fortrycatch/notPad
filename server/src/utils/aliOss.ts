@@ -30,6 +30,10 @@ export function isOwnedObjectKey(filename: string, ownerId: string, pathKey: Oss
     return rest.length > 0 && !rest.includes('/');
 }
 
+export function getPublicHost() {
+    return publicHost;
+}
+
 export function getPublicUrl(filename: string) {
     return `${publicHost}/${filename}`;
 }

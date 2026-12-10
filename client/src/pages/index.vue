@@ -81,7 +81,7 @@
 
                 <div v-if="item.type === 'image' && item.url" class="entry-thumb">
                   <v-img
-                    :src="imageHost + item.url + '?x-oss-process=image/resize,w_480'"
+                    :src="imageThumbSrc(item)"
                     :alt="item.name"
                     cover
                     class="thumb-img"
@@ -95,11 +95,11 @@
                 </div>
 
                 <div
-                  v-if="item.type === 'bookmark' && item.bookmark_subtype === 'image' && bookmarkThumbSrc(item.url)"
+                  v-if="item.type === 'bookmark' && item.bookmark_subtype === 'image' && bookmarkThumbSrc(item)"
                   class="entry-thumb"
                 >
                   <v-img
-                    :src="bookmarkThumbSrc(item.url)"
+                    :src="bookmarkThumbSrc(item)"
                     :alt="item.name"
                     cover
                     class="thumb-img"
@@ -158,6 +158,7 @@ import { server } from '../server'
 import ImagePreviewDialog from '../components/compose/ImagePreviewDialog.vue'
 import FileDownloadDialog from '../components/compose/FileDownloadDialog.vue'
 import { formatFileSize } from '../utils/format'
+import { resolveAssetUrl, withOssImageResize } from '../utils/assetUrl'
 
 type BookmarkSubtype = 'url' | 'image' | 'note' | 'file'
 
@@ -167,6 +168,7 @@ interface TimelineItem {
   name: string
   summary: string
   url: string | null
+  public_url?: string | null
   size: number
   created_at: string
   bookmark_subtype?: BookmarkSubtype | null
@@ -178,7 +180,6 @@ interface TimelineGroup {
   items: TimelineItem[]
 }
 
-const imageHost = 'https://monika.jkloli.net/'
 const PAGE_SIZE = 30
 
 const router = useRouter()
@@ -248,13 +249,13 @@ const typeIcon = (item: TimelineItem) => {
   return 'mdi-file-outline'
 }
 
-const bookmarkThumbSrc = (url: string | null) => {
-  if (!url?.trim()) return ''
-  const t = url.trim()
-  const full = t.startsWith('http://') || t.startsWith('https://') ? t : imageHost + t.replace(/^\//, '')
-  if (!full.includes('monika.jkloli.net')) return full
-  const sep = full.includes('?') ? '&' : '?'
-  return `${full}${sep}x-oss-process=image/resize,w_480`
+const imageThumbSrc = (item: TimelineItem) => {
+  return withOssImageResize(item.url, 480, item.public_url)
+}
+
+const bookmarkThumbSrc = (item: TimelineItem) => {
+  if (!item.url?.trim() && !item.public_url?.trim()) return ''
+  return withOssImageResize(item.url, 480, item.public_url)
 }
 
 const displayName = (item: TimelineItem) => {
@@ -315,10 +316,8 @@ const fileDialogUrl = ref('')
 const fileDialogSize = ref(0)
 const fileDialogMimeType = ref('')
 
-const resolveBookmarkImageUrl = (url: string) => {
-  const t = url.trim()
-  if (t.startsWith('http://') || t.startsWith('https://')) return t
-  return imageHost + t.replace(/^\//, '')
+const resolveBookmarkImageUrl = (item: TimelineItem) => {
+  return resolveAssetUrl(item.url, item.public_url)
 }
 
 const handleClick = async (item: TimelineItem) => {
@@ -334,7 +333,7 @@ const handleClick = async (item: TimelineItem) => {
       return
     }
     if (sub === 'image' && item.url) {
-      previewImageUrl.value = resolveBookmarkImageUrl(item.url)
+      previewImageUrl.value = resolveBookmarkImageUrl(item)
       previewImageName.value = displayName(item)
       previewImageId.value = item.ref_id ? Number(item.ref_id) : 0
       previewImageSize.value = 0
@@ -355,7 +354,7 @@ const handleClick = async (item: TimelineItem) => {
   }
 
   if (item.type === 'image' && item.url) {
-    previewImageUrl.value = imageHost + item.url
+    previewImageUrl.value = resolveAssetUrl(item.url, item.public_url)
     previewImageName.value = displayName(item)
     previewImageId.value = Number(item.id)
     previewImageSize.value = item.size

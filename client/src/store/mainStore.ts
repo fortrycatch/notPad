@@ -21,6 +21,7 @@ export const useMainStore = defineStore("main", {
         groups: [] as GroupInfo[],
         userAvatar: '' as string,
         userPrimaryColor: '' as string,
+        ossPublicHost: localStorage.getItem("ossPublicHost") || '',
     }),
     getters: {
         primaryColor(state): string {
@@ -47,6 +48,15 @@ export const useMainStore = defineStore("main", {
         setUserPrimaryColor(color: string) {
             this.userPrimaryColor = color;
             localStorage.setItem(PRIMARY_CACHE_KEY, color);
+        },
+        setOssPublicHost(host: string) {
+            const normalized = host.replace(/\/+$/, '');
+            this.ossPublicHost = normalized;
+            if (normalized) {
+                localStorage.setItem("ossPublicHost", normalized);
+            } else {
+                localStorage.removeItem("ossPublicHost");
+            }
         },
         switchGroup(groupId: string | null) {
             this.activeGroupId = groupId;

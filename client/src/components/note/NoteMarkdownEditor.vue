@@ -212,6 +212,7 @@ import { useMainStore } from '../../store/mainStore'
 import { trpc } from '../../trpc'
 import { getFileIcon, formatFileSize } from '../../utils/format'
 import { sanitizeSafeUrl } from '../../utils/url'
+import { resolveAssetUrl } from '../../utils/assetUrl'
 
 interface EditorForm {
   title: string
@@ -756,7 +757,7 @@ const openResourcePicker = (tab: ResourcePickerTab = 'image') => {
 
 const handleResourceSelect = async (
   payload:
-    | { type: 'image'; item: { name: string; url: string } }
+    | { type: 'image'; item: { name: string; url: string; public_url?: string } }
     | { type: 'file'; item: { name: string; public_url: string; size: number; mime_type: string } }
     | { type: 'note'; item: NoteItem }
     | { type: 'bookmark'; item: { id: number; title: string; type: 'url' | 'image' | 'note' | 'file' } }
@@ -766,7 +767,8 @@ const handleResourceSelect = async (
 
     if (payload.type === 'image') {
       const imageName = payload.item.name.split('/').pop() || payload.item.name
-      await insertTextAtCursor(`![${imageName}](https://monika.jkloli.net/${payload.item.url})`)
+      const fullImageUrl = resolveAssetUrl(payload.item.url, payload.item.public_url)
+      await insertTextAtCursor(`![${imageName}](${fullImageUrl})`)
       return
     }
 
@@ -864,7 +866,13 @@ const confirmPasteImage = async () => {
       type: file.type
     })
 
-    const result = await fetch(uploadUrl.url, { method: 'PUT', body: file })
+    const result = await fetch(uploadUrl.url, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': file.type
+      },
+      body: file
+    })
     if (!result.ok) throw new Error(`upload failed: ${result.status}`)
 
     await trpc.image_bed.addImage.mutate({
@@ -874,7 +882,8 @@ const confirmPasteImage = async () => {
     })
 
     const imageName = filename.split('/').pop() || filename
-    await insertTextAtCursor(`![${imageName}](https://monika.jkloli.net/${uploadUrl.filename})`)
+    const fullImageUrl = resolveAssetUrl(uploadUrl.filename, uploadUrl.public_url)
+    await insertTextAtCursor(`![${imageName}](${fullImageUrl})`)
   } catch (err) {
     console.error('粘贴图片上传失败:', err)
   } finally {

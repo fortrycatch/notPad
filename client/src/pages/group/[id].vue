@@ -26,7 +26,7 @@
             <v-card-text>
               <div class="d-flex flex-column align-center mb-4">
                 <v-avatar size="80" :color="groupAvatar ? undefined : 'primary'" variant="tonal" class="cursor-pointer" @click="canEdit && (avatarPicker = true)">
-                  <v-img v-if="groupAvatar" :src="groupAvatar + '?x-oss-process=image/resize,w_200'" />
+                  <v-img v-if="groupAvatar" :src="withOssImageResize(groupAvatar, 200)" />
                   <v-icon v-else size="36">mdi-account-group</v-icon>
                 </v-avatar>
                 <v-btn v-if="canEdit" variant="text" size="small" class="mt-1" @click="avatarPicker = true">更换头像</v-btn>
@@ -163,7 +163,7 @@
                 <v-list-item>
                   <template #prepend>
                     <v-avatar :color="memberAvatar(m) ? undefined : roleColor(m.role)" variant="tonal" size="36">
-                      <v-img v-if="memberAvatar(m)" :src="memberAvatar(m) + '?x-oss-process=image/resize,w_100'" />
+                      <v-img v-if="memberAvatar(m)" :src="withOssImageResize(memberAvatar(m), 100)" />
                       <v-icon v-else size="18">mdi-account</v-icon>
                     </v-avatar>
                   </template>
@@ -237,6 +237,7 @@ import { server } from '../../server';
 import { useMainStore } from '../../store/mainStore';
 import ImagePickerDialog from '../../components/compose/ImagePickerDialog.vue';
 import UsageStatsCard from '../../components/compose/UsageStatsCard.vue';
+import { withOssImageResize } from '../../utils/assetUrl';
 
 const route = useRoute();
 const router = useRouter();

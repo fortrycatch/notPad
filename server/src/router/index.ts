@@ -10,6 +10,22 @@ import group from './group.js';
 import groupChat from './groupChat.js';
 import todo from './todo.js';
 import { timelineData } from '../utils/sqlData.js';
+import { getPublicHost, getPublicUrl } from '../utils/aliOss.js';
+
+function resolveTimelinePublicUrl(type: string, bookmarkSubtype: string | null, url: string | null): string | null {
+    if (!url) return null;
+    if (type === 'image' || type === 'file') {
+        return getPublicUrl(url);
+    }
+    if (type === 'bookmark' && bookmarkSubtype === 'image') {
+        const trimmed = url.trim();
+        if (!trimmed) return null;
+        if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+        return getPublicUrl(trimmed.replace(/^\/+/, ''));
+    }
+    return url;
+}
+
 const appRouter = router({
     hello: publicPro.input(z.string()).query(({ input }) => {
         return `Hello, ${input}!`
@@ -17,8 +33,17 @@ const appRouter = router({
     hello2: needAuth.input(z.string()).query(({ input }) => {
         return `Hello, ${input}!`
     }),
+    publicConfig: publicPro.query(() => {
+        return {
+            ossPublicHost: getPublicHost(),
+        }
+    }),
     timeline: needWorkspace.input(z.number().int().min(0).max(1000)).query(async ({ input, ctx }) => {
-        return await timelineData.getTimeline(ctx.user_id!, ctx.group_id, input)
+        const rows = await timelineData.getTimeline(ctx.user_id!, ctx.group_id, input)
+        return rows.map((row) => ({
+            ...row,
+            public_url: resolveTimelinePublicUrl(row.type, row.bookmark_subtype, row.url),
+        }))
     }),
     auth,
     notepad,

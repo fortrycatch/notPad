@@ -33,6 +33,46 @@
         </div>
 
         <div class="bookmark-topbar-actions">
+          <v-menu v-if="canWrite" :close-on-content-click="false">
+            <template #activator="{ props: tagMenuProps }">
+              <v-btn
+                variant="text"
+                density="comfortable"
+                prepend-icon="mdi-tag-outline"
+                title="标签"
+                v-bind="tagMenuProps"
+              >
+                <span class="bookmark-topbar-btn-label">标签</span>
+              </v-btn>
+            </template>
+            <v-list density="compact" min-width="200">
+              <v-list-item
+                v-for="tag in allTags"
+                :key="tag.id"
+                @click="toggleTag(tag)"
+              >
+                <template #prepend>
+                  <v-icon :color="isTagged(tag.id) ? 'primary' : undefined">
+                    {{ isTagged(tag.id) ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline' }}
+                  </v-icon>
+                </template>
+                <v-list-item-title>{{ tag.name }}</v-list-item-title>
+              </v-list-item>
+              <v-list-item v-if="allTags.length === 0" disabled>
+                <v-list-item-title class="text-medium-emphasis">暂无标签</v-list-item-title>
+              </v-list-item>
+            </v-list>
+          </v-menu>
+          <v-btn
+            v-if="canWrite"
+            variant="text"
+            density="comfortable"
+            prepend-icon="mdi-pencil-outline"
+            title="编辑"
+            @click="openEditDialog"
+          >
+            <span class="bookmark-topbar-btn-label">编辑</span>
+          </v-btn>
           <v-btn
             v-if="safeBookmarkUrl"
             variant="text"
@@ -44,6 +84,7 @@
             <span class="bookmark-topbar-btn-label">打开链接</span>
           </v-btn>
           <v-btn
+            v-if="canWrite"
             variant="text"
             density="comfortable"
             prepend-icon="mdi-delete"
@@ -74,6 +115,20 @@
         </div>
 
         <h1 class="bookmark-title">{{ bookmark.title }}</h1>
+
+        <div v-if="bookmarkTags.length > 0" class="d-flex flex-wrap ga-2 mt-3">
+          <v-chip
+            v-for="tag in bookmarkTags"
+            :key="tag.id"
+            size="small"
+            variant="tonal"
+            color="primary"
+            :closable="canWrite"
+            @click:close="removeTag(tag.id)"
+          >
+            {{ tag.name }}
+          </v-chip>
+        </div>
 
         <div v-if="safeBookmarkUrl" class="bookmark-source-url">
           <v-icon size="14" class="mr-1">mdi-link-variant</v-icon>
@@ -107,6 +162,52 @@
       </div>
     </div>
 
+    <v-dialog v-model="showEditDialog" max-width="560">
+      <v-card>
+        <v-card-title class="dialog-title">编辑书签</v-card-title>
+        <v-card-text class="d-flex flex-column ga-3">
+          <template v-if="bookmark?.type === 'url'">
+            <v-text-field
+              v-model="editForm.url"
+              label="URL"
+              variant="outlined"
+              hide-details
+            />
+            <div class="d-flex justify-end">
+              <v-btn
+                variant="tonal"
+                size="small"
+                prepend-icon="mdi-web-refresh"
+                :loading="refetching"
+                :disabled="!isHttpUrl(editForm.url)"
+                @click="refetchSummary"
+              >
+                重新抓取摘要与正文
+              </v-btn>
+            </div>
+          </template>
+          <v-text-field
+            v-model="editForm.title"
+            label="标题"
+            variant="outlined"
+            hide-details
+          />
+          <v-textarea
+            v-model="editForm.description"
+            label="描述"
+            variant="outlined"
+            rows="3"
+            hide-details
+          />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn :disabled="savingEdit" @click="showEditDialog = false">取消</v-btn>
+          <v-btn color="primary" :loading="savingEdit" :disabled="!editForm.title.trim()" @click="submitEdit">保存</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <v-dialog v-model="showDeleteDialog" max-width="400">
       <v-card>
         <v-card-title class="dialog-title">确认删除</v-card-title>
@@ -118,17 +219,27 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <v-snackbar v-model="snack.show" :color="snack.color" :timeout="3000" location="top">
+      {{ snack.text }}
+    </v-snackbar>
   </div>
 </template>
 
 <script setup lang="ts">
 import MarkdownIt from 'markdown-it'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { server } from '../../server'
+import { useMainStore } from '../../store/mainStore'
 import { formatDate } from '../../utils/format'
 import { sanitizeSafeUrl } from '../../utils/url'
 import { withOssImageResize } from '../../utils/assetUrl'
+
+interface TagItem {
+  id: number
+  name: string
+}
 
 interface BookmarkDetail {
   id: number
@@ -143,14 +254,32 @@ interface BookmarkDetail {
 
 const route = useRoute()
 const router = useRouter()
+const mainStore = useMainStore()
+const canWrite = computed(() => mainStore.canWriteWorkspace)
 
 const imageBookmarkDetailSrc = (url: string) => withOssImageResize(url, 960)
 
 const bookmark = ref<BookmarkDetail | null>(null)
+const allTags = ref<TagItem[]>([])
+const bookmarkTags = ref<TagItem[]>([])
 const loading = ref(true)
 const error = ref('')
 const showDeleteDialog = ref(false)
 const deleting = ref(false)
+const showEditDialog = ref(false)
+const savingEdit = ref(false)
+const refetching = ref(false)
+const editForm = ref({ title: '', description: '', url: '' })
+const editContent = ref<string | undefined>(undefined)
+const snack = reactive({ show: false, text: '', color: 'success' })
+
+const showTip = (text: string, color = 'success') => {
+  snack.text = text
+  snack.color = color
+  snack.show = true
+}
+
+const isHttpUrl = (raw: string) => Boolean(sanitizeSafeUrl(raw, false))
 
 const typeIconMap: Record<string, string> = {
   url: 'mdi-web',
@@ -201,6 +330,91 @@ const goBack = () => {
   }
 }
 
+const loadTags = async (id: number) => {
+  try {
+    const [all, current] = await Promise.all([
+      server.bookmark.listTags.query(),
+      server.bookmark.getBookmarkTags.query({ bookmark_id: id })
+    ])
+    allTags.value = all as TagItem[]
+    bookmarkTags.value = current as TagItem[]
+  } catch { /* ignore */ }
+}
+
+const isTagged = (tagId: number) => bookmarkTags.value.some((t) => t.id === tagId)
+
+const toggleTag = async (tag: TagItem) => {
+  if (!bookmark.value || !canWrite.value) return
+  try {
+    if (isTagged(tag.id)) {
+      await server.bookmark.removeTagFromBookmark.mutate({ bookmark_id: bookmark.value.id, tag_id: tag.id })
+    } else {
+      await server.bookmark.addTagToBookmark.mutate({ bookmark_id: bookmark.value.id, tag_id: tag.id })
+    }
+    bookmarkTags.value = await server.bookmark.getBookmarkTags.query({ bookmark_id: bookmark.value.id }) as TagItem[]
+  } catch (err: any) {
+    showTip(err?.message || '更新标签失败', 'error')
+  }
+}
+
+const removeTag = async (tagId: number) => {
+  if (!bookmark.value || !canWrite.value) return
+  try {
+    await server.bookmark.removeTagFromBookmark.mutate({ bookmark_id: bookmark.value.id, tag_id: tagId })
+    bookmarkTags.value = await server.bookmark.getBookmarkTags.query({ bookmark_id: bookmark.value.id }) as TagItem[]
+  } catch (err: any) {
+    showTip(err?.message || '移除标签失败', 'error')
+  }
+}
+
+const openEditDialog = () => {
+  if (!bookmark.value) return
+  editForm.value = {
+    title: bookmark.value.title,
+    description: bookmark.value.description || '',
+    url: bookmark.value.url || ''
+  }
+  editContent.value = undefined
+  showEditDialog.value = true
+}
+
+const refetchSummary = async () => {
+  if (!isHttpUrl(editForm.value.url)) return
+  refetching.value = true
+  try {
+    const result = await server.bookmark.fetchUrl.query({ url: editForm.value.url })
+    if (result.title) editForm.value.title = result.title
+    if (result.description) editForm.value.description = result.description
+    editContent.value = result.content || ''
+    showTip('已重新抓取网页摘要与正文')
+  } catch (err: any) {
+    showTip(err?.message || '抓取失败', 'error')
+  } finally {
+    refetching.value = false
+  }
+}
+
+const submitEdit = async () => {
+  if (!bookmark.value || !editForm.value.title.trim()) return
+  savingEdit.value = true
+  try {
+    const updated = await server.bookmark.update.mutate({
+      id: bookmark.value.id,
+      title: editForm.value.title.trim(),
+      description: editForm.value.description,
+      url: bookmark.value.type === 'url' ? editForm.value.url : undefined,
+      content: editContent.value
+    }) as BookmarkDetail
+    bookmark.value = updated
+    showEditDialog.value = false
+    showTip('书签已更新')
+  } catch (err: any) {
+    showTip(err?.message || '更新书签失败', 'error')
+  } finally {
+    savingEdit.value = false
+  }
+}
+
 const fetchBookmark = async () => {
   const id = Number(route.params.id)
   if (!id || isNaN(id)) {
@@ -213,7 +427,9 @@ const fetchBookmark = async () => {
   error.value = ''
   try {
     bookmark.value = await server.bookmark.getById.query({ id }) as BookmarkDetail
+    void loadTags(id)
   } catch (err: any) {
+    bookmark.value = null
     error.value = err?.message || '加载书签失败'
   } finally {
     loading.value = false
@@ -226,15 +442,24 @@ const doDelete = async () => {
   try {
     await server.bookmark.remove.mutate({ id: bookmark.value.id })
     router.push('/bookmark')
-  } catch (err) {
+  } catch (err: any) {
     console.error('删除书签失败:', err)
+    showTip(err?.message || '删除书签失败', 'error')
   } finally {
     deleting.value = false
   }
 }
 
+watch(() => route.params.id, () => {
+  void fetchBookmark()
+})
+
+watch(() => mainStore.refreshTrigger, () => {
+  void fetchBookmark()
+})
+
 onMounted(() => {
-  fetchBookmark()
+  void fetchBookmark()
 })
 </script>
 

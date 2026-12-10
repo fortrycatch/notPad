@@ -92,6 +92,50 @@ export default router({
         return bookmark
     }),
 
+    update: needGroupEditor.input(z.object({
+        id: z.number().int().positive(),
+        title: z.string().trim().min(1).max(255),
+        description: z.string().max(10000).optional(),
+        url: z.string().max(1024).optional(),
+        content: z.string().nullable().optional()
+    })).mutation(async ({ input, ctx }) => {
+        const existing = await bookmarkData.getById(input.id, ctx.user_id!, ctx.group_id)
+        if (!existing) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '书签不存在' })
+        }
+
+        let nextUrl: string | undefined
+        if (input.url !== undefined) {
+            const trimmedUrl = input.url.trim()
+            if (existing.type === 'url' && trimmedUrl) {
+                assertHttpUrl(trimmedUrl)
+                if (trimmedUrl !== existing.url) {
+                    const dup = await bookmarkData.findByUrl(ctx.user_id!, ctx.group_id, trimmedUrl)
+                    if (dup && dup.id !== existing.id) {
+                        throw new TRPCError({ code: 'CONFLICT', message: '该链接已收藏' })
+                    }
+                }
+            }
+            nextUrl = trimmedUrl
+        }
+
+        const updated = await bookmarkData.update(
+            input.id,
+            {
+                title: input.title,
+                description: input.description,
+                url: nextUrl,
+                content: input.content,
+            },
+            ctx.user_id!,
+            ctx.group_id
+        )
+        if (!updated) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: '书签不存在' })
+        }
+        return updated
+    }),
+
     remove: needGroupEditor.input(z.object({
         id: z.number().int().positive()
     })).mutation(async ({ input, ctx }) => {

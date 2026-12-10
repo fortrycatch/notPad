@@ -32,10 +32,10 @@
           <v-btn value="time" icon="mdi-sort-clock-ascending-outline" title="最早优先" />
           <v-btn value="name" icon="mdi-sort-alphabetical-ascending" title="按名称" />
         </v-btn-toggle>
-        <v-btn variant="tonal" prepend-icon="mdi-tag-multiple" @click="showTagManager = true">
+        <v-btn v-if="canWrite" variant="tonal" prepend-icon="mdi-tag-multiple" @click="showTagManager = true">
           标签管理
         </v-btn>
-        <v-btn color="primary" prepend-icon="mdi-plus" @click="showAddDialog = true">
+        <v-btn v-if="canWrite" color="primary" prepend-icon="mdi-plus" @click="showAddDialog = true">
           添加书签
         </v-btn>
       </div>
@@ -60,10 +60,25 @@
       </v-chip>
     </div>
 
-    <div v-if="typeFilter" class="type-filter-row">
-      <v-chip closable @click:close="typeFilter = null">
-        <v-icon start size="16">{{ typeIconMap[typeFilter] }}</v-icon>
-        {{ typeLabelMap[typeFilter] }}
+    <div class="type-filter-row">
+      <v-chip
+        size="small"
+        :color="typeFilter === null ? 'primary' : undefined"
+        :variant="typeFilter === null ? 'elevated' : 'outlined'"
+        @click="typeFilter = null"
+      >
+        全部类型
+      </v-chip>
+      <v-chip
+        v-for="opt in typeOptions"
+        :key="opt.value"
+        size="small"
+        :color="typeFilter === opt.value ? 'primary' : undefined"
+        :variant="typeFilter === opt.value ? 'elevated' : 'outlined'"
+        @click="typeFilter = opt.value"
+      >
+        <v-icon start size="15">{{ opt.icon }}</v-icon>
+        {{ opt.label }}
       </v-chip>
     </div>
 
@@ -133,10 +148,13 @@
               >
                 <v-list-item-title>打开链接</v-list-item-title>
               </v-list-item>
-              <v-list-item prepend-icon="mdi-tag-outline" @click.stop="openTagEditor(bm)">
+              <v-list-item v-if="canWrite" prepend-icon="mdi-pencil-outline" @click.stop="openEditDialog(bm)">
+                <v-list-item-title>编辑</v-list-item-title>
+              </v-list-item>
+              <v-list-item v-if="canWrite" prepend-icon="mdi-tag-outline" @click.stop="openTagEditor(bm)">
                 <v-list-item-title>编辑标签</v-list-item-title>
               </v-list-item>
-              <v-list-item prepend-icon="mdi-delete" color="error" @click.stop="confirmRemove(bm)">
+              <v-list-item v-if="canWrite" prepend-icon="mdi-delete" color="error" @click.stop="confirmRemove(bm)">
                 <v-list-item-title>删除</v-list-item-title>
               </v-list-item>
             </v-list>
@@ -335,6 +353,63 @@
       </v-card>
     </v-dialog>
 
+    <!-- Edit Bookmark Dialog -->
+    <v-dialog v-model="showEditDialog" max-width="560">
+      <v-card>
+        <v-card-title class="d-flex justify-space-between align-center">
+          <span class="dialog-title">编辑书签</span>
+          <v-btn icon="mdi-close" variant="text" @click="showEditDialog = false" />
+        </v-card-title>
+        <v-card-text class="add-bookmark-body">
+          <template v-if="editForm.type === 'url'">
+            <v-text-field
+              v-model="editForm.url"
+              label="URL"
+              variant="outlined"
+              hide-details
+            />
+            <div class="d-flex justify-end">
+              <v-btn
+                variant="tonal"
+                size="small"
+                prepend-icon="mdi-web-refresh"
+                :loading="editFetching"
+                :disabled="!isUrl(editForm.url)"
+                @click="refetchEditSummary"
+              >
+                重新抓取摘要与正文
+              </v-btn>
+            </div>
+          </template>
+          <v-text-field
+            v-model="editForm.title"
+            label="标题"
+            variant="outlined"
+            hide-details
+          />
+          <v-textarea
+            v-model="editForm.description"
+            label="描述"
+            variant="outlined"
+            rows="3"
+            hide-details
+          />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn :disabled="editSaving" @click="showEditDialog = false">取消</v-btn>
+          <v-btn
+            color="primary"
+            :loading="editSaving"
+            :disabled="!editForm.title.trim()"
+            @click="submitEdit"
+          >
+            保存
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <!-- Delete Confirm Dialog -->
     <v-dialog v-model="showDeleteDialog" max-width="400">
       <v-card>
@@ -351,8 +426,23 @@
     <!-- Mobile toolbar -->
     <div class="mobile-toolbar">
       <v-btn variant="text" prepend-icon="mdi-magnify" @click="showMobileSearch = true">搜索</v-btn>
-      <v-btn variant="text" prepend-icon="mdi-tag-multiple" @click="showTagManager = true">标签</v-btn>
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="showAddDialog = true">添加</v-btn>
+      <v-menu>
+        <template #activator="{ props }">
+          <v-btn variant="text" prepend-icon="mdi-sort" v-bind="props">排序</v-btn>
+        </template>
+        <v-list density="compact">
+          <v-list-item
+            v-for="opt in sortOptions"
+            :key="opt.value"
+            :active="sortKey === opt.value"
+            :prepend-icon="opt.icon"
+            :title="opt.label"
+            @click="sortKey = opt.value"
+          />
+        </v-list>
+      </v-menu>
+      <v-btn v-if="canWrite" variant="text" prepend-icon="mdi-tag-multiple" @click="showTagManager = true">标签</v-btn>
+      <v-btn v-if="canWrite" color="primary" prepend-icon="mdi-plus" @click="showAddDialog = true">添加</v-btn>
     </div>
 
     <v-dialog v-model="showMobileSearch" max-width="480">
@@ -389,11 +479,15 @@
       :file-name="fileDialogName"
       :file-url="fileDialogUrl"
     />
+
+    <v-snackbar v-model="snack.show" :color="snack.color" :timeout="3000" location="top">
+      {{ snack.text }}
+    </v-snackbar>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { server } from '../../server'
 import { useMainStore } from '../../store/mainStore'
@@ -420,6 +514,27 @@ interface TagItem {
 
 const router = useRouter()
 const mainStore = useMainStore()
+const canWrite = computed(() => mainStore.canWriteWorkspace)
+
+const snack = reactive({ show: false, text: '', color: 'success' })
+const showTip = (text: string, color = 'success') => {
+  snack.text = text
+  snack.color = color
+  snack.show = true
+}
+
+const sortOptions: Array<{ value: 'time_desc' | 'time' | 'name'; label: string; icon: string }> = [
+  { value: 'time_desc', label: '最新优先', icon: 'mdi-sort-clock-descending-outline' },
+  { value: 'time', label: '最早优先', icon: 'mdi-sort-clock-ascending-outline' },
+  { value: 'name', label: '按名称', icon: 'mdi-sort-alphabetical-ascending' }
+]
+
+const typeOptions = [
+  { value: 'url', label: '网页', icon: 'mdi-web' },
+  { value: 'note', label: '笔记', icon: 'mdi-note-text' },
+  { value: 'image', label: '图片', icon: 'mdi-image' },
+  { value: 'file', label: '文件', icon: 'mdi-file' }
+] as const
 
 const list = ref<BookmarkItem[]>([])
 const tags = ref<TagItem[]>([])
@@ -437,6 +552,7 @@ const activeTagId = ref<number | null>(null)
 const typeFilter = ref<string | null>(null)
 
 const showAddDialog = ref(false)
+const showEditDialog = ref(false)
 const showTagManager = ref(false)
 const showTagEditor = ref(false)
 const showDeleteDialog = ref(false)
@@ -449,6 +565,11 @@ const addSaving = ref(false)
 const fetching = ref(false)
 const autoFetchEnabled = ref(true)
 let urlFetchTimer: number | null = null
+
+const editForm = ref({ id: 0, type: 'url', url: '', title: '', description: '' })
+const editFormContent = ref<string | undefined>(undefined)
+const editSaving = ref(false)
+const editFetching = ref(false)
 
 const newTagName = ref('')
 const creatingTag = ref(false)
@@ -610,10 +731,63 @@ const fetchUrlSummary = async () => {
     if (result.title) addForm.value.title = result.title
     if (result.description) addForm.value.description = result.description
     addFormContent.value = result.content || ''
-  } catch (err) {
+  } catch (err: any) {
     console.error('获取摘要失败:', err)
+    showTip(err?.message || '获取网页摘要失败', 'warning')
   } finally {
     fetching.value = false
+  }
+}
+
+const openEditDialog = (bm: BookmarkItem) => {
+  editForm.value = {
+    id: bm.id,
+    type: bm.type,
+    url: bm.url || '',
+    title: bm.title || '',
+    description: bm.description || ''
+  }
+  editFormContent.value = undefined
+  showEditDialog.value = true
+}
+
+const refetchEditSummary = async () => {
+  if (!isUrl(editForm.value.url)) return
+  editFetching.value = true
+  try {
+    const result = await server.bookmark.fetchUrl.query({ url: editForm.value.url })
+    if (result.title) editForm.value.title = result.title
+    if (result.description) editForm.value.description = result.description
+    editFormContent.value = result.content || ''
+    showTip('已重新抓取网页摘要与正文')
+  } catch (err: any) {
+    console.error('重新抓取失败:', err)
+    showTip(err?.message || '抓取失败', 'error')
+  } finally {
+    editFetching.value = false
+  }
+}
+
+const submitEdit = async () => {
+  const title = editForm.value.title.trim()
+  if (!title) return
+  editSaving.value = true
+  try {
+    await server.bookmark.update.mutate({
+      id: editForm.value.id,
+      title,
+      description: editForm.value.description,
+      url: editForm.value.type === 'url' ? editForm.value.url : undefined,
+      content: editFormContent.value
+    })
+    showEditDialog.value = false
+    showTip('书签已更新')
+    await fetchList()
+  } catch (err: any) {
+    console.error('更新书签失败:', err)
+    showTip(err?.message || '更新书签失败', 'error')
+  } finally {
+    editSaving.value = false
   }
 }
 
@@ -642,9 +816,11 @@ const submitAdd = async () => {
     addForm.value = { url: '', title: '', description: '' }
     addFormContent.value = ''
     addFormTagIds.value = new Set()
+    showTip('书签已添加')
     await fetchList()
-  } catch (err) {
+  } catch (err: any) {
     console.error('添加书签失败:', err)
+    showTip(err?.message || '添加书签失败', 'error')
   } finally {
     addSaving.value = false
   }
@@ -658,8 +834,10 @@ const handleCreateTag = async () => {
     await server.bookmark.createTag.mutate({ name })
     newTagName.value = ''
     await loadTags()
-  } catch (err) {
+    showTip('标签已创建')
+  } catch (err: any) {
     console.error('创建标签失败:', err)
+    showTip(err?.message || '创建标签失败', 'error')
   } finally {
     creatingTag.value = false
   }
@@ -671,31 +849,41 @@ const handleDeleteTag = async (id: number) => {
     if (activeTagId.value === id) activeTagId.value = null
     await loadTags()
     await fetchList()
-  } catch (err) {
+    showTip('标签已删除')
+  } catch (err: any) {
     console.error('删除标签失败:', err)
+    showTip(err?.message || '删除标签失败', 'error')
   }
 }
 
 const openTagEditor = async (bm: BookmarkItem) => {
   editingBookmark.value = bm
-  const bmTags = await server.bookmark.getBookmarkTags.query({ bookmark_id: bm.id }) as TagItem[]
-  editingTagIds.value = new Set(bmTags.map(t => t.id))
-  showTagEditor.value = true
+  try {
+    const bmTags = await server.bookmark.getBookmarkTags.query({ bookmark_id: bm.id }) as TagItem[]
+    editingTagIds.value = new Set(bmTags.map(t => t.id))
+    showTagEditor.value = true
+  } catch (err: any) {
+    showTip(err?.message || '加载标签失败', 'error')
+  }
 }
 
 const toggleEditingTag = async (tagId: number) => {
   if (!editingBookmark.value) return
   const bmId = editingBookmark.value.id
-  if (editingTagIds.value.has(tagId)) {
-    await server.bookmark.removeTagFromBookmark.mutate({ bookmark_id: bmId, tag_id: tagId })
-    editingTagIds.value.delete(tagId)
-    editingTagIds.value = new Set(editingTagIds.value)
-  } else {
-    await server.bookmark.addTagToBookmark.mutate({ bookmark_id: bmId, tag_id: tagId })
-    editingTagIds.value.add(tagId)
-    editingTagIds.value = new Set(editingTagIds.value)
+  try {
+    if (editingTagIds.value.has(tagId)) {
+      await server.bookmark.removeTagFromBookmark.mutate({ bookmark_id: bmId, tag_id: tagId })
+      editingTagIds.value.delete(tagId)
+      editingTagIds.value = new Set(editingTagIds.value)
+    } else {
+      await server.bookmark.addTagToBookmark.mutate({ bookmark_id: bmId, tag_id: tagId })
+      editingTagIds.value.add(tagId)
+      editingTagIds.value = new Set(editingTagIds.value)
+    }
+    bookmarkTagsMap.value[bmId] = await server.bookmark.getBookmarkTags.query({ bookmark_id: bmId }) as TagItem[]
+  } catch (err: any) {
+    showTip(err?.message || '更新标签失败', 'error')
   }
-  bookmarkTagsMap.value[bmId] = await server.bookmark.getBookmarkTags.query({ bookmark_id: bmId }) as TagItem[]
 }
 
 const confirmRemove = (bm: BookmarkItem) => {
@@ -709,9 +897,11 @@ const doRemove = async () => {
   try {
     await server.bookmark.remove.mutate({ id: deletingBookmark.value.id })
     showDeleteDialog.value = false
+    showTip('书签已删除')
     await fetchList()
-  } catch (err) {
+  } catch (err: any) {
     console.error('删除书签失败:', err)
+    showTip(err?.message || '删除书签失败', 'error')
   } finally {
     deleting.value = false
   }

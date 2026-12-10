@@ -1115,6 +1115,28 @@ export const bookmarkData = {
     )
     return rows[0] ?? null
   },
+  update: async (
+    id: number,
+    fields: { title?: string; description?: string; url?: string; content?: string | null },
+    userId: string,
+    groupId: string | null = null
+  ): Promise<Bookmark | null> => {
+    const ow = ownerWhere(userId, groupId)
+    const sets: string[] = []
+    const params: Array<string | number | null> = []
+    if (fields.title !== undefined) { sets.push('title = ?'); params.push(fields.title) }
+    if (fields.description !== undefined) { sets.push('description = ?'); params.push(fields.description) }
+    if (fields.url !== undefined) { sets.push('url = ?'); params.push(fields.url) }
+    if (fields.content !== undefined) { sets.push('content = ?'); params.push(fields.content) }
+    if (sets.length === 0) return await bookmarkData.getById(id, userId, groupId)
+    params.push(id, ...ow.params)
+    const [result] = await pool.execute<ResultSetHeader>(
+      `UPDATE bookmarks SET ${sets.join(', ')} WHERE id = ? AND ${ow.sql}`,
+      params
+    )
+    if (result.affectedRows === 0) return null
+    return await bookmarkData.getById(id, userId, groupId)
+  },
   remove: async (id: number, userId: string, groupId: string | null = null): Promise<boolean> => {
     const ow = ownerWhere(userId, groupId)
     const [result] = await pool.execute<ResultSetHeader>(

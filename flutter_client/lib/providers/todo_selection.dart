@@ -13,6 +13,8 @@ final selectedTodoListProvider =
     NotifierProvider<SelectedTodoListNotifier, String?>(SelectedTodoListNotifier.new);
 
 class SelectedTodoListNotifier extends Notifier<String?> {
+  int _epoch = 0;
+
   @override
   String? build() {
     ref.listen(sessionProvider.select((session) => session.groupId), (_, _) {
@@ -23,11 +25,14 @@ class SelectedTodoListNotifier extends Notifier<String?> {
   }
 
   Future<void> _restore() async {
+    final token = ++_epoch;
     final prefs = await SharedPreferences.getInstance();
+    if (token != _epoch) return;
     state = prefs.getString(_storageKey(ref.read(sessionProvider).groupId));
   }
 
   Future<void> select(String? id) async {
+    ++_epoch;
     state = id;
     final prefs = await SharedPreferences.getInstance();
     final key = _storageKey(ref.read(sessionProvider).groupId);

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_new_note">新建笔记</string>
+    <string name="shortcut_todos">我的待办</string>
+    <string name="shortcut_search">搜索</string>
+</resources>

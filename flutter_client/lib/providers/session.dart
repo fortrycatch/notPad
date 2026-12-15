@@ -1,11 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/api.dart';
+import '../core/media.dart';
 import '../core/trpc.dart';
 import '../models/models.dart';
 
@@ -13,12 +12,9 @@ const _tokenKey = 'auth_token';
 const _baseUrlKey = 'base_url';
 const _groupIdKey = 'group_id';
 
-String defaultBaseUrl() {
-  if (!kIsWeb && Platform.isAndroid) {
-    return 'http://10.0.2.2:4000';
-  }
-  return 'http://127.0.0.1:4000';
-}
+const officialBaseUrl = 'https://note.kt.sb';
+
+String defaultBaseUrl() => officialBaseUrl;
 
 @immutable
 class Session {
@@ -104,6 +100,7 @@ class SessionNotifier extends Notifier<Session> {
     final groupId = prefs.getString(_groupIdKey);
     final token = await _storage.read(key: _tokenKey);
     state = state.copyWith(baseUrl: baseUrl, groupId: groupId);
+    _loadPublicConfig();
 
     if (token == null || token.isEmpty) {
       state = state.copyWith(ready: true, clearToken: true, clearUser: true);
@@ -149,11 +146,20 @@ class SessionNotifier extends Notifier<Session> {
     }
   }
 
+  Future<void> _loadPublicConfig() async {
+    try {
+      setMediaHost(await _api.publicMediaHost());
+    } catch (_) {
+      // 保持默认域名。
+    }
+  }
+
   Future<void> setBaseUrl(String url) async {
     final normalized = url.trim().replaceAll(RegExp(r'/+$'), '');
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_baseUrlKey, normalized);
     state = state.copyWith(baseUrl: normalized);
+    _loadPublicConfig();
   }
 
   Future<void> applyAuth(AuthResult result) async {
@@ -187,6 +193,9 @@ class SessionNotifier extends Notifier<Session> {
   }
 
   Future<void> logout() async {
+    try {
+      await _api.auth.logout();
+    } catch (_) {}
     await _storage.delete(key: _tokenKey);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_groupIdKey);

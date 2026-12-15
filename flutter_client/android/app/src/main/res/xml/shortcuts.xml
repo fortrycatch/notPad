@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_note"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_note"
+        android:shortcutShortLabel="@string/shortcut_new_note"
+        android:shortcutLongLabel="@string/shortcut_new_note">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.example.flutter_client"
+            android:targetClass="com.example.flutter_client.MainActivity"
+            android:data="notpad://new-note" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="todos"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_todo"
+        android:shortcutShortLabel="@string/shortcut_todos"
+        android:shortcutLongLabel="@string/shortcut_todos">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.example.flutter_client"
+            android:targetClass="com.example.flutter_client.MainActivity"
+            android:data="notpad://todos" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_search"
+        android:shortcutShortLabel="@string/shortcut_search"
+        android:shortcutLongLabel="@string/shortcut_search">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.example.flutter_client"
+            android:targetClass="com.example.flutter_client.MainActivity"
+            android:data="notpad://search" />
+    </shortcut>
+</shortcuts>

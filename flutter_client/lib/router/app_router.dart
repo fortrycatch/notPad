@@ -1,358 +1,235 @@
+import 'package:animations/animations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/design.dart';
 import '../features/auth/login_page.dart';
 import '../features/auth/register_page.dart';
 import '../features/auth/server_page.dart';
-import '../features/bookmarks/bookmark_create_page.dart';
+import '../features/auth/splash_page.dart';
 import '../features/bookmarks/bookmark_detail_page.dart';
-import '../features/bookmarks/bookmarks_page.dart';
-import '../features/drive/drive_page.dart';
-import '../features/feed/feed_page.dart';
+import '../features/bookmarks/bookmark_edit_page.dart';
+import '../features/drive/drive_file_page.dart';
+import '../features/drive/drive_folder_page.dart';
 import '../features/groups/group_chat_page.dart';
 import '../features/groups/group_detail_page.dart';
 import '../features/groups/groups_page.dart';
-import '../features/home/home_shell.dart';
-import '../features/images/image_detail_page.dart';
-import '../features/images/images_page.dart';
+import '../features/home/home_page.dart';
+import '../features/images/image_viewer_page.dart';
+import '../features/library/library_page.dart';
+import '../features/me/me_page.dart';
 import '../features/notes/note_detail_page.dart';
 import '../features/notes/note_edit_page.dart';
-import '../features/notes/note_tags_page.dart';
 import '../features/notes/notes_page.dart';
 import '../features/pickers/resource_picker_page.dart';
-import '../features/settings/image_grid_page.dart';
-import '../features/settings/nav_tabs_page.dart';
+import '../features/search/search_page.dart';
 import '../features/settings/settings_pages.dart';
-import '../features/settings/theme_page.dart';
-import '../features/splash/splash_page.dart';
+import '../features/shell/home_shell.dart';
 import '../features/tags/tag_manager_page.dart';
-import '../widgets/image_viewer.dart';
-import '../features/todos/todo_item_page.dart';
-import '../features/todos/todo_list_page.dart';
 import '../features/todos/todos_page.dart';
-import '../models/models.dart';
-import '../providers/nav_tabs.dart';
 import '../providers/session.dart';
+import 'routes.dart';
 
 class _RouterRefresh extends ChangeNotifier {
   void ping() => notifyListeners();
 }
 
-final _rootKey = GlobalKey<NavigatorState>(debugLabel: 'root');
+final rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
+
+/// 共享 Z 轴转场（搜索等「进入一个新层级」的页面）。
+Page<void> _sharedAxisPage(GoRouterState state, Widget child) {
+  return CustomTransitionPage<void>(
+    key: state.pageKey,
+    child: child,
+    transitionDuration: Motion.medium2,
+    reverseTransitionDuration: Motion.medium1,
+    transitionsBuilder: (context, animation, secondary, child) => SharedAxisTransition(
+      animation: animation,
+      secondaryAnimation: secondary,
+      transitionType: SharedAxisTransitionType.scaled,
+      fillColor: Theme.of(context).colorScheme.surface,
+      child: child,
+    ),
+  );
+}
+
+/// 淡入（全屏图片查看器，配合 Hero）。
+Page<void> _fadePage(GoRouterState state, Widget child) {
+  return CustomTransitionPage<void>(
+    key: state.pageKey,
+    child: child,
+    opaque: false,
+    barrierColor: Colors.transparent,
+    transitionDuration: Motion.medium2,
+    reverseTransitionDuration: Motion.medium1,
+    transitionsBuilder: (context, animation, secondary, child) => FadeTransition(
+      opacity: CurvedAnimation(parent: animation, curve: Motion.standard),
+      child: child,
+    ),
+  );
+}
+
+/// 从底部滑入的全屏页面（新建 / 编辑类）。
+Page<void> _slideUpPage(GoRouterState state, Widget child) {
+  return CustomTransitionPage<void>(
+    key: state.pageKey,
+    child: child,
+    transitionDuration: Motion.medium3,
+    reverseTransitionDuration: Motion.medium1,
+    transitionsBuilder: (context, animation, secondary, child) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Motion.emphasizedDecelerate,
+        reverseCurve: Motion.emphasizedAccelerate,
+      );
+      return SlideTransition(
+        position: Tween(begin: const Offset(0, 0.12), end: Offset.zero).animate(curved),
+        child: FadeTransition(opacity: curved, child: child),
+      );
+    },
+  );
+}
 
 final routerProvider = Provider<GoRouter>((ref) {
   final refresh = _RouterRefresh();
   ref.onDispose(refresh.dispose);
-  ref.listen(sessionProvider, (previous, next) => refresh.ping());
+  ref.listen(sessionProvider.select((s) => '${s.ready}|${s.isLoggedIn}'), (_, _) => refresh.ping());
+
+  GoRoute route(String path, Widget Function(GoRouterState state) builder) => GoRoute(
+        parentNavigatorKey: rootNavigatorKey,
+        path: path,
+        builder: (context, state) => builder(state),
+      );
 
   return GoRouter(
-    navigatorKey: _rootKey,
-    initialLocation: '/feed',
+    navigatorKey: rootNavigatorKey,
+    initialLocation: Routes.home,
     refreshListenable: refresh,
     redirect: (context, state) {
       final session = ref.read(sessionProvider);
       final loc = state.matchedLocation;
-      final authPage = loc == '/login' || loc == '/register';
-      if (!session.ready) {
-        return loc == '/splash' ? null : '/splash';
-      }
-      if (!session.isLoggedIn && !authPage && loc != '/server') {
-        return '/login';
-      }
-      if (session.isLoggedIn && (authPage || loc == '/splash' || loc == '/more')) {
-        final tabs = ref.read(navTabsProvider).visible;
-        return tabs.isEmpty ? '/feed' : tabs.first.path;
-      }
+      final authPage = loc == Routes.login || loc == Routes.register || loc == Routes.server;
+      if (!session.ready) return loc == Routes.splash ? null : Routes.splash;
+      if (!session.isLoggedIn) return authPage ? null : Routes.login;
+      if (loc == Routes.splash || loc == Routes.login || loc == Routes.register) return Routes.home;
       return null;
     },
     routes: [
-      GoRoute(path: '/splash', builder: (context, state) => const SplashPage()),
-      GoRoute(path: '/login', builder: (context, state) => const LoginPage()),
-      GoRoute(path: '/register', builder: (context, state) => const RegisterPage()),
-      GoRoute(path: '/server', builder: (context, state) => const ServerPage()),
-      StatefulShellRoute.indexedStack(
-        builder: (context, state, navigationShell) {
-          return HomeShell(navigationShell: navigationShell);
-        },
+      GoRoute(path: Routes.splash, builder: (_, _) => const SplashPage()),
+      GoRoute(path: Routes.login, builder: (_, _) => const LoginPage()),
+      GoRoute(path: Routes.register, builder: (_, _) => const RegisterPage()),
+      GoRoute(path: Routes.server, builder: (_, _) => const ServerPage()),
+      StatefulShellRoute(
+        builder: (context, state, shell) => shell,
+        navigatorContainerBuilder: (context, shell, children) =>
+            HomeShell(navigationShell: shell, children: children),
         branches: [
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/feed',
-                pageBuilder: (context, state) => const NoTransitionPage(child: FeedPage()),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/notes',
-                pageBuilder: (context, state) => const NoTransitionPage(child: NotesPage()),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/todos',
-                pageBuilder: (context, state) => const NoTransitionPage(child: TodosPage()),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/bookmarks',
-                pageBuilder: (context, state) => const NoTransitionPage(child: BookmarksPage()),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/images',
-                pageBuilder: (context, state) => const NoTransitionPage(child: ImagesPage()),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/drive',
-                pageBuilder: (context, state) => const NoTransitionPage(child: DrivePage()),
-              ),
-            ],
-          ),
+          StatefulShellBranch(routes: [
+            GoRoute(path: Routes.home, builder: (_, _) => const HomePage()),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(path: Routes.notes, builder: (_, _) => const NotesPage()),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(
+              path: Routes.todos,
+              builder: (_, state) => TodosPage(initialListId: state.uri.queryParameters['list']),
+            ),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(
+              path: Routes.library,
+              builder: (_, state) => LibraryPage(initialTab: state.uri.queryParameters['tab']),
+            ),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(path: Routes.me, builder: (_, _) => const MePage()),
+          ]),
         ],
       ),
+
+      // 搜索
       GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/notes/create',
-        builder: (context, state) => const NoteEditPage(),
+        parentNavigatorKey: rootNavigatorKey,
+        path: Routes.search,
+        pageBuilder: (_, state) => _sharedAxisPage(state, const SearchPage()),
       ),
+
+      // 笔记
       GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/notes/tags',
-        builder: (context, state) => const NoteTagsPage(),
+        parentNavigatorKey: rootNavigatorKey,
+        path: Routes.noteNew,
+        pageBuilder: (_, state) => _slideUpPage(
+          state,
+          NoteEditPage(draft: state.extra is NoteDraft ? state.extra as NoteDraft : null),
+        ),
       ),
+      route('/notes/:id', (s) => NoteDetailPage(id: s.pathParameters['id']!)),
       GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/notes/:id',
-        builder: (context, state) => NoteDetailPage(id: state.pathParameters['id']!),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
+        parentNavigatorKey: rootNavigatorKey,
         path: '/notes/:id/edit',
-        builder: (context, state) => NoteEditPage(id: state.pathParameters['id']),
+        pageBuilder: (_, state) => _slideUpPage(state, NoteEditPage(id: state.pathParameters['id'])),
       ),
+
+      // 书签
       GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/notes/:id/tags',
-        builder: (context, state) => NoteTagsPage(noteId: state.pathParameters['id']),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/todos/:listId',
-        builder: (context, state) => TodoListPage(listId: state.pathParameters['listId']!),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/todos/:listId/items/create',
-        builder: (context, state) => TodoItemPage(listId: state.pathParameters['listId']!),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/todos/:listId/items/:itemId',
-        builder: (context, state) => TodoItemPage(
-          listId: state.pathParameters['listId']!,
-          itemId: state.pathParameters['itemId'],
+        parentNavigatorKey: rootNavigatorKey,
+        path: Routes.bookmarkNew,
+        pageBuilder: (_, state) => _slideUpPage(
+          state,
+          BookmarkEditPage(initialUrl: state.extra is String ? state.extra as String : null),
         ),
       ),
+      route('/bookmarks/:id', (s) => BookmarkDetailPage(id: int.parse(s.pathParameters['id']!))),
       GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/bookmarks/create',
-        builder: (context, state) => const BookmarkCreatePage(),
+        parentNavigatorKey: rootNavigatorKey,
+        path: '/bookmarks/:id/edit',
+        pageBuilder: (_, state) =>
+            _slideUpPage(state, BookmarkEditPage(id: int.parse(state.pathParameters['id']!))),
       ),
+
+      // 图片查看器
       GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/bookmarks/tags',
-        builder: (context, state) {
-          final extra = state.extra;
-          final bookmarkId = extra is int ? extra : null;
-          return TagManagerPage(
-            title: '书签标签',
-            listTags: () => ref.read(apiProvider).bookmark.listTags(),
-            createTag: (name) => ref.read(apiProvider).bookmark.createTag(name),
-            deleteTag: (id) => ref.read(apiProvider).bookmark.deleteTag(id),
-            loadSelected: bookmarkId == null
-                ? null
-                : () async {
-                    final tags = await ref.read(apiProvider).bookmark.getBookmarkTags(bookmarkId);
-                    return {for (final tag in tags) tag.id};
-                  },
-            onToggle: bookmarkId == null
-                ? null
-                : (tagId, add) async {
-                    final api = ref.read(apiProvider);
-                    if (add) {
-                      await api.bookmark.addTagToBookmark(bookmarkId, tagId);
-                    } else {
-                      await api.bookmark.removeTagFromBookmark(bookmarkId, tagId);
-                    }
-                  },
-          );
-        },
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/bookmarks/:id',
-        builder: (context, state) => BookmarkDetailPage(
-          id: int.parse(state.pathParameters['id']!),
-        ),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/images/tags',
-        builder: (context, state) {
-          final extra = state.extra;
-          final imageId = extra is int ? extra : null;
-          return TagManagerPage(
-            title: '图片标签',
-            listTags: () => ref.read(apiProvider).imageBed.listTags(),
-            createTag: (name) => ref.read(apiProvider).imageBed.createTag(name),
-            deleteTag: (id) => ref.read(apiProvider).imageBed.deleteTag(id),
-            loadSelected: imageId == null
-                ? null
-                : () async {
-                    final tags = await ref.read(apiProvider).imageBed.getImageTags(imageId);
-                    return {for (final tag in tags) tag.id};
-                  },
-            onToggle: imageId == null
-                ? null
-                : (tagId, add) async {
-                    final api = ref.read(apiProvider);
-                    if (add) {
-                      await api.imageBed.addTagToImage(imageId, tagId);
-                    } else {
-                      await api.imageBed.removeTagFromImage(imageId, tagId);
-                    }
-                  },
-          );
-        },
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
+        parentNavigatorKey: rootNavigatorKey,
         path: '/images/:id',
-        builder: (context, state) => ImageDetailPage(
-          id: int.parse(state.pathParameters['id']!),
-          initial: state.extra is BedImage ? state.extra as BedImage : null,
+        pageBuilder: (_, state) => _fadePage(
+          state,
+          ImageViewerPage(
+            id: int.tryParse(state.pathParameters['id']!) ?? 0,
+            args: state.extra is ImageViewerArgs ? state.extra as ImageViewerArgs : null,
+          ),
         ),
       ),
+
+      // 网盘
+      route('/drive/folders/:folderId', (s) => DriveFolderPage(folderId: s.pathParameters['folderId']!)),
+      route('/drive/files/:id', (s) => DriveFilePage(id: int.parse(s.pathParameters['id']!))),
+
+      // 标签 / 选择器
+      route('/tags/:kind', (s) => TagManagerPage(kind: s.pathParameters['kind']!)),
+      route('/pick/:type', (s) => ResourcePickerPage(type: s.pathParameters['type']!)),
+
+      // 群组
+      route(Routes.groups, (_) => const GroupsPage()),
       GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/viewer',
-        builder: (context, state) {
-          final extra = state.extra;
-          if (extra is ImageViewerArgs) {
-            return ImageViewerPage(url: extra.url, title: extra.title);
-          }
-          return const ImageViewerPage(url: '');
-        },
+        parentNavigatorKey: rootNavigatorKey,
+        path: Routes.groupNew,
+        pageBuilder: (_, state) => _slideUpPage(state, const GroupCreatePage()),
       ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/drive/folders/:folderId',
-        builder: (context, state) => DrivePage(folderId: state.pathParameters['folderId']),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/drive/files/:id',
-        builder: (context, state) => DriveFilePage(
-          id: int.parse(state.pathParameters['id']!),
-          initial: state.extra is DriveFile ? state.extra as DriveFile : null,
-        ),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/groups',
-        builder: (context, state) => const GroupsPage(),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/groups/create',
-        builder: (context, state) => const GroupCreatePage(),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/groups/:id',
-        builder: (context, state) => GroupDetailPage(id: state.pathParameters['id']!),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/groups/:id/members',
-        builder: (context, state) => GroupMembersPage(groupId: state.pathParameters['id']!),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/groups/:id/invites',
-        builder: (context, state) => GroupInvitesPage(groupId: state.pathParameters['id']!),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/groups/:id/chat',
-        builder: (context, state) => GroupChatPage(groupId: state.pathParameters['id']!),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/invites',
-        builder: (context, state) => const MyInvitesPage(),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/settings',
-        builder: (context, state) => const SettingsPage(),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/settings/theme',
-        builder: (context, state) => const ThemePage(),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/settings/nav',
-        builder: (context, state) => const NavTabsPage(),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/settings/images',
-        builder: (context, state) => const ImageGridPage(),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/settings/profile',
-        builder: (context, state) => const ProfilePage(),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/settings/stats',
-        builder: (context, state) => const StatsPage(),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/settings/sessions',
-        builder: (context, state) => const SessionsPage(),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/settings/keys',
-        builder: (context, state) => const SettingKeysPage(),
-      ),
-      GoRoute(
-        parentNavigatorKey: _rootKey,
-        path: '/pick/:type',
-        builder: (context, state) => ResourcePickerPage(type: state.pathParameters['type']!),
-      ),
+      route(Routes.invites, (s) => MyInvitesPage(code: s.uri.queryParameters['code'])),
+      route('/groups/:id', (s) => GroupDetailPage(id: s.pathParameters['id']!)),
+      route('/groups/:id/members', (s) => GroupMembersPage(groupId: s.pathParameters['id']!)),
+      route('/groups/:id/invites', (s) => GroupInvitesPage(groupId: s.pathParameters['id']!)),
+      route('/groups/:id/chat', (s) => GroupChatPage(groupId: s.pathParameters['id']!)),
+
+      // 设置
+      route(Routes.profile, (_) => const ProfilePage()),
+      route(Routes.appearance, (_) => const AppearancePage()),
+      route(Routes.stats, (_) => const StatsPage()),
+      route(Routes.sessions, (_) => const SessionsPage()),
+      route(Routes.settingKeys, (_) => const SettingKeysPage()),
+      route(Routes.about, (_) => const AboutPage()),
     ],
   );
 });

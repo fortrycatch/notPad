@@ -1,186 +1,127 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/design.dart';
 import '../../models/models.dart';
-import '../../providers/lists.dart';
 import '../../widgets/widgets.dart';
+import 'picker_views.dart';
 
-class ResourcePickerPage extends ConsumerWidget {
+/// 通用资源选择器：供待办引用、笔记编辑器插入资源卡片使用。
+///
+/// 选中后通过 `Navigator.of(context).pop(TodoRef(...))` 返回结果。
+class ResourcePickerPage extends ConsumerStatefulWidget {
   const ResourcePickerPage({super.key, required this.type});
 
+  /// note | image | file | bookmark
   final String type;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return Scaffold(
-      appBar: FrostedAppBar(title: Text(_title)),
-      body: switch (type) {
-        'note' => _NotesPicker(onPick: (refItem) => Navigator.pop(context, refItem)),
-        'image' => _ImagesPicker(onPick: (refItem) => Navigator.pop(context, refItem)),
-        'file' => _FilesPicker(onPick: (refItem) => Navigator.pop(context, refItem)),
-        'bookmark' => _BookmarksPicker(onPick: (refItem) => Navigator.pop(context, refItem)),
-        _ => const EmptyView(icon: Icons.error_outline, message: '不支持的类型'),
-      },
-    );
+  ConsumerState<ResourcePickerPage> createState() => _ResourcePickerPageState();
+}
+
+class _ResourcePickerPageState extends ConsumerState<ResourcePickerPage> {
+  final _searchController = TextEditingController();
+  final _debouncer = Debouncer(const Duration(milliseconds: 300));
+  String _search = '';
+
+  bool get _isSupported => const {'note', 'image', 'file', 'bookmark'}.contains(widget.type);
+
+  String get _title => switch (widget.type) {
+        'note' => '选择笔记',
+        'image' => '选择图片',
+        'file' => '选择文件',
+        'bookmark' => '选择书签',
+        _ => '选择资源',
+      };
+
+  String get _searchHint => switch (widget.type) {
+        'note' => '搜索笔记标题或正文…',
+        'image' => '搜索图片名称…',
+        'file' => '搜索全部网盘文件…',
+        'bookmark' => '搜索书签标题或链接…',
+        _ => '搜索…',
+      };
+
+  @override
+  void dispose() {
+    _debouncer.dispose();
+    _searchController.dispose();
+    super.dispose();
   }
 
-  String get _title {
-    switch (type) {
-      case 'note':
-        return '选择笔记';
-      case 'image':
-        return '选择图片';
-      case 'file':
-        return '选择文件';
-      case 'bookmark':
-        return '选择书签';
-      default:
-        return '选择';
+  void _onSearchChanged(String value) {
+    setState(() {});
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) {
+      _debouncer.dispose();
+      if (_search.isNotEmpty) setState(() => _search = '');
+      return;
     }
+    _debouncer(() {
+      if (!mounted) return;
+      if (_search != trimmed) setState(() => _search = trimmed);
+    });
   }
-}
 
-class _NotesPicker extends ConsumerWidget {
-  const _NotesPicker({required this.onPick});
-  final ValueChanged<TodoRef> onPick;
+  void _clearSearch() {
+    _debouncer.dispose();
+    _searchController.clear();
+    setState(() => _search = '');
+  }
+
+  void _pick(TodoRef refItem) {
+    Haptics.tap();
+    Navigator.of(context).pop(refItem);
+  }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final async = ref.watch(notesProvider(const NotesQuery()));
-    return AsyncBody(
-      value: async,
-      builder: (data) {
-        if (data.items.isEmpty) {
-          return const EmptyView(icon: Icons.sticky_note_2_outlined, message: '没有笔记');
-        }
-        return ListView.separated(
-          itemCount: data.items.length,
-          separatorBuilder: (_, _) => const Divider(height: 1),
-          itemBuilder: (context, index) {
-            final note = data.items[index];
-            return ListTile(
-              title: Text(note.title.isEmpty ? '未命名笔记' : note.title),
-              onTap: () => onPick(
-                TodoRef(
-                  type: 'note',
-                  refId: note.id,
-                  title: note.title.isEmpty ? '未命名笔记' : note.title,
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(title: Text(_title)),
+      body: !_isSupported
+          ? const EmptyView(
+              icon: Icons.error_outline_rounded,
+              title: '不支持的资源类型',
+              message: '请返回重试',
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Gaps.page, Gaps.xs, Gaps.page, Gaps.md),
+                  child: SearchBar(
+                    controller: _searchController,
+                    hintText: _searchHint,
+                    onChanged: _onSearchChanged,
+                    constraints: const BoxConstraints(minHeight: 46, maxHeight: 46),
+                    leading: Icon(Icons.search_rounded, color: scheme.onSurfaceVariant),
+                    trailing: [
+                      if (_searchController.text.isNotEmpty)
+                        IconButton(
+                          tooltip: '清空搜索',
+                          icon: const Icon(Icons.close_rounded, size: 20),
+                          onPressed: _clearSearch,
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-}
-
-class _ImagesPicker extends ConsumerWidget {
-  const _ImagesPicker({required this.onPick});
-  final ValueChanged<TodoRef> onPick;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final async = ref.watch(imagesProvider(const ImagesQuery()));
-    return AsyncBody(
-      value: async,
-      builder: (data) {
-        if (data.items.isEmpty) {
-          return const EmptyView(icon: Icons.image_outlined, message: '没有图片');
-        }
-        return ListView.separated(
-          itemCount: data.items.length,
-          separatorBuilder: (_, _) => const Divider(height: 1),
-          itemBuilder: (context, index) {
-            final image = data.items[index];
-            return ListTile(
-              title: Text(image.name),
-              onTap: () => onPick(
-                TodoRef(
-                  type: 'image',
-                  refId: '${image.id}',
-                  title: image.name,
-                  url: image.url,
+                Expanded(
+                  child: switch (widget.type) {
+                    'note' => NotesPickerView(search: _search, onPick: _pick),
+                    'image' => ImagesPickerView(search: _search, onPick: _pick),
+                    'file' => FilesPickerView(
+                        search: _search,
+                        onPick: _pick,
+                        onClearSearch: _clearSearch,
+                      ),
+                    'bookmark' => BookmarksPickerView(search: _search, onPick: _pick),
+                    _ => const SizedBox.shrink(),
+                  },
                 ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-}
-
-class _FilesPicker extends ConsumerWidget {
-  const _FilesPicker({required this.onPick});
-  final ValueChanged<TodoRef> onPick;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final async = ref.watch(driveProvider(const DriveQuery()));
-    return AsyncBody(
-      value: async,
-      builder: (data) {
-        if (data.files.isEmpty) {
-          return const EmptyView(icon: Icons.folder_outlined, message: '当前目录没有文件');
-        }
-        return ListView.separated(
-          itemCount: data.files.length,
-          separatorBuilder: (_, _) => const Divider(height: 1),
-          itemBuilder: (context, index) {
-            final file = data.files[index];
-            return ListTile(
-              title: Text(file.name),
-              onTap: () => onPick(
-                TodoRef(
-                  type: 'file',
-                  refId: '${file.id}',
-                  title: file.name,
-                  mimeType: file.mimeType,
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-}
-
-class _BookmarksPicker extends ConsumerWidget {
-  const _BookmarksPicker({required this.onPick});
-  final ValueChanged<TodoRef> onPick;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final async = ref.watch(bookmarksProvider(const BookmarksQuery()));
-    return AsyncBody(
-      value: async,
-      builder: (data) {
-        if (data.items.isEmpty) {
-          return const EmptyView(icon: Icons.bookmark_outline, message: '没有书签');
-        }
-        return ListView.separated(
-          itemCount: data.items.length,
-          separatorBuilder: (_, _) => const Divider(height: 1),
-          itemBuilder: (context, index) {
-            final bookmark = data.items[index];
-            return ListTile(
-              title: Text(bookmark.title),
-              onTap: () => onPick(
-                TodoRef(
-                  type: 'bookmark',
-                  refId: '${bookmark.id}',
-                  title: bookmark.title,
-                  bookmarkType: bookmark.type,
-                  url: bookmark.url,
-                  targetRefId: bookmark.refId,
-                ),
-              ),
-            );
-          },
-        );
-      },
+              ],
+            ),
     );
   }
 }

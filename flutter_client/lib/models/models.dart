@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../core/json.dart';
+import '../core/media.dart';
 
 class UserProfile {
   const UserProfile({
@@ -161,6 +162,7 @@ class TimelineItem {
     required this.createdAt,
     this.bookmarkSubtype,
     this.refId,
+    this.publicUrl,
   });
 
   final String type;
@@ -172,6 +174,19 @@ class TimelineItem {
   final DateTime createdAt;
   final String? bookmarkSubtype;
   final String? refId;
+
+  /// 服务端解析好的公网地址（图片 / 文件 / 图片书签）。
+  final String? publicUrl;
+
+  /// 闪念：没有正文的笔记。
+  bool get isMurmur => type == 'note' && summary.trim().isEmpty;
+
+  /// 可直接展示的媒体地址。
+  String? get mediaUrl {
+    final candidate = publicUrl ?? url;
+    if (candidate == null || candidate.isEmpty) return null;
+    return resolveMediaUrl(candidate);
+  }
 
   factory TimelineItem.fromJson(Object? json) {
     final map = asMap(json);
@@ -185,6 +200,7 @@ class TimelineItem {
       createdAt: asDate(map['created_at']),
       bookmarkSubtype: asStringOrNull(map['bookmark_subtype']),
       refId: asStringOrNull(map['ref_id']),
+      publicUrl: asStringOrNull(map['public_url']),
     );
   }
 }
@@ -304,16 +320,22 @@ class TodoItem {
   final DateTime createdAt;
   final DateTime updatedAt;
 
-  TodoItem copyWith({bool? done}) {
+  TodoItem copyWith({
+    bool? done,
+    String? title,
+    String? description,
+    List<TodoRef>? refs,
+    int? sortOrder,
+  }) {
     return TodoItem(
       id: id,
       listId: listId,
-      title: title,
-      description: description,
+      title: title ?? this.title,
+      description: description ?? this.description,
       done: done ?? this.done,
       color: color,
-      refs: refs,
-      sortOrder: sortOrder,
+      refs: refs ?? this.refs,
+      sortOrder: sortOrder ?? this.sortOrder,
       createdAt: createdAt,
       updatedAt: updatedAt,
     );
@@ -432,6 +454,7 @@ class BedImage {
     required this.userId,
     required this.createdAt,
     required this.remark,
+    this.publicUrl,
   });
 
   final int id;
@@ -441,6 +464,23 @@ class BedImage {
   final String userId;
   final DateTime createdAt;
   final String remark;
+  final String? publicUrl;
+
+  /// 可直接加载的完整地址。
+  String get displayUrl => resolveMediaUrl(publicUrl ?? url);
+
+  BedImage copyWith({String? name, String? remark}) {
+    return BedImage(
+      id: id,
+      name: name ?? this.name,
+      url: url,
+      size: size,
+      userId: userId,
+      createdAt: createdAt,
+      remark: remark ?? this.remark,
+      publicUrl: publicUrl,
+    );
+  }
 
   factory BedImage.fromTimeline(TimelineItem item) {
     return BedImage(
@@ -450,7 +490,8 @@ class BedImage {
       size: item.size,
       userId: '',
       createdAt: item.createdAt,
-      remark: '',
+      remark: item.summary,
+      publicUrl: item.publicUrl,
     );
   }
 
@@ -464,6 +505,7 @@ class BedImage {
       userId: asString(map['user_id']),
       createdAt: asDate(map['created_at']),
       remark: asString(map['remark']),
+      publicUrl: asStringOrNull(map['public_url']),
     );
   }
 }
@@ -521,6 +563,7 @@ class DriveFile {
     required this.userId,
     required this.createdAt,
     this.publicUrl,
+    this.folderName,
   });
 
   final int id;
@@ -532,6 +575,9 @@ class DriveFile {
   final String userId;
   final DateTime createdAt;
   final String? publicUrl;
+
+  /// 仅全局搜索结果携带。
+  final String? folderName;
 
   factory DriveFile.fromJson(Object? json) {
     final map = asMap(json);
@@ -545,6 +591,7 @@ class DriveFile {
       userId: asString(map['user_id']),
       createdAt: asDate(map['created_at']),
       publicUrl: asStringOrNull(map['public_url']),
+      folderName: asStringOrNull(map['folder_name']),
     );
   }
 }
@@ -768,6 +815,162 @@ class UsageStats {
       imagesSize: asInt(map['images_size']),
       filesCount: asInt(map['files_count']),
       filesSize: asInt(map['files_size']),
+    );
+  }
+}
+
+class SearchNote {
+  const SearchNote({
+    required this.id,
+    required this.title,
+    required this.summary,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String title;
+  final String summary;
+  final DateTime updatedAt;
+
+  bool get isMurmur => summary.trim().isEmpty;
+
+  factory SearchNote.fromJson(Object? json) {
+    final map = asMap(json);
+    return SearchNote(
+      id: asString(map['id']),
+      title: asString(map['title']),
+      summary: asString(map['summary']),
+      updatedAt: asDate(map['updated_at'] ?? map['created_at']),
+    );
+  }
+}
+
+class SearchTodo {
+  const SearchTodo({
+    required this.id,
+    required this.listId,
+    required this.listName,
+    required this.listColor,
+    required this.title,
+    required this.description,
+    required this.done,
+  });
+
+  final String id;
+  final String listId;
+  final String listName;
+  final String listColor;
+  final String title;
+  final String description;
+  final bool done;
+
+  factory SearchTodo.fromJson(Object? json) {
+    final map = asMap(json);
+    return SearchTodo(
+      id: asString(map['id']),
+      listId: asString(map['list_id']),
+      listName: asString(map['list_name']),
+      listColor: asString(map['list_color'], '#9e9e9e'),
+      title: asString(map['title']),
+      description: asString(map['description']),
+      done: asBool(map['done']),
+    );
+  }
+}
+
+class GlobalSearchResult {
+  const GlobalSearchResult({
+    this.notes = const [],
+    this.bookmarks = const [],
+    this.files = const [],
+    this.images = const [],
+    this.todos = const [],
+  });
+
+  final List<SearchNote> notes;
+  final List<Bookmark> bookmarks;
+  final List<DriveFile> files;
+  final List<BedImage> images;
+  final List<SearchTodo> todos;
+
+  bool get isEmpty =>
+      notes.isEmpty && bookmarks.isEmpty && files.isEmpty && images.isEmpty && todos.isEmpty;
+
+  factory GlobalSearchResult.fromJson(Object? json) {
+    final map = asMap(json);
+    return GlobalSearchResult(
+      notes: asList(map['notes'], SearchNote.fromJson),
+      bookmarks: asList(map['bookmarks'], Bookmark.fromJson),
+      files: asList(map['files'], DriveFile.fromJson),
+      images: asList(map['images'], BedImage.fromJson),
+      todos: asList(map['todos'], SearchTodo.fromJson),
+    );
+  }
+}
+
+class ActiveTodoItem {
+  const ActiveTodoItem({
+    required this.item,
+    required this.listName,
+    required this.listColor,
+  });
+
+  final TodoItem item;
+  final String listName;
+  final String listColor;
+
+  factory ActiveTodoItem.fromJson(Object? json) {
+    final map = asMap(json);
+    return ActiveTodoItem(
+      item: TodoItem.fromJson(map),
+      listName: asString(map['list_name']),
+      listColor: asString(map['list_color'], '#9e9e9e'),
+    );
+  }
+}
+
+class ActiveTodoList {
+  const ActiveTodoList({
+    required this.id,
+    required this.name,
+    required this.color,
+    required this.activeCount,
+  });
+
+  final String id;
+  final String name;
+  final String color;
+  final int activeCount;
+
+  factory ActiveTodoList.fromJson(Object? json) {
+    final map = asMap(json);
+    return ActiveTodoList(
+      id: asString(map['id']),
+      name: asString(map['name']),
+      color: asString(map['color'], '#9e9e9e'),
+      activeCount: asInt(map['activeCount'] ?? map['active_count']),
+    );
+  }
+}
+
+/// `todo.listActive`：跨清单的未完成待办。
+class ActiveTodos {
+  const ActiveTodos({
+    required this.totalActive,
+    this.lists = const [],
+    this.items = const [],
+  });
+
+  final int totalActive;
+  final List<ActiveTodoList> lists;
+  final List<ActiveTodoItem> items;
+
+  factory ActiveTodos.fromJson(Object? json) {
+    final map = asMap(json);
+    return ActiveTodos(
+      totalActive: asInt(map['totalActive']),
+      lists: asList(map['lists'], ActiveTodoList.fromJson),
+      items: asList(map['items'], ActiveTodoItem.fromJson),
     );
   }
 }

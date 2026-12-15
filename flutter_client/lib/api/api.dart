@@ -22,11 +22,28 @@ class Api {
   late final GroupChatApi groupChat = GroupChatApi(client);
   late final SettingApi setting = SettingApi(client);
 
-  Future<List<TimelineItem>> timeline(int page) {
+  Future<List<TimelineItem>> timeline(int page, {String type = 'all'}) {
     return client.query(
       'timeline',
-      input: page,
+      input: type == 'all' ? page : {'page': page, 'type': type},
       parse: (json) => asList(json, TimelineItem.fromJson),
+    );
+  }
+
+  /// 公开配置：目前包含对象存储公网域名。
+  Future<String> publicMediaHost() {
+    return client.query(
+      'publicConfig',
+      parse: (json) => asString(asMap(json)['ossPublicHost']),
+    );
+  }
+
+  /// 跨笔记 / 书签 / 文件 / 图片 / 待办的全局搜索。
+  Future<GlobalSearchResult> globalSearch(String query, {int limitPerType = 6}) {
+    return client.query(
+      'globalSearch',
+      input: {'query': query, 'limitPerType': limitPerType},
+      parse: GlobalSearchResult.fromJson,
     );
   }
 
@@ -34,15 +51,26 @@ class Api {
     required String url,
     required Uint8List bytes,
     required String contentType,
+    void Function(double progress)? onProgress,
   }) async {
     try {
       await client.raw.put<void>(
         url,
-        data: bytes,
+        data: Stream.fromIterable(_chunks(bytes)),
+        onSendProgress: onProgress == null
+            ? null
+            : (sent, total) {
+                final all = total <= 0 ? bytes.length : total;
+                if (all > 0) onProgress((sent / all).clamp(0.0, 1.0));
+              },
         options: Options(
-          headers: {'content-type': contentType},
+          headers: {
+            'content-type': contentType,
+            Headers.contentLengthHeader: bytes.length,
+          },
           contentType: contentType,
           followRedirects: true,
+          sendTimeout: const Duration(minutes: 10),
           validateStatus: (status) => status != null && status < 400,
         ),
       );
@@ -134,16 +162,20 @@ class AuthApi {
   Future<void> revokeToken(String tokenHash) {
     return _c.mutate('auth.revokeToken', input: {'tokenHash': tokenHash});
   }
+
+  Future<void> logout() {
+    return _c.mutate('auth.logout');
+  }
 }
 
 class NotepadApi {
   NotepadApi(this._c);
   final TrpcClient _c;
 
-  Future<List<NoteListItem>> getNotes({required int page, int? tagId}) {
+  Future<List<NoteListItem>> getNotes({required int page, int? tagId, String search = ''}) {
     return _c.query(
       'notepad.getNotes',
-      input: {'page': page, 'tag_id': tagId},
+      input: {'page': page, 'tag_id': tagId, if (search.isNotEmpty) 'search': search},
       parse: (json) => asList(json, NoteListItem.fromJson),
     );
   }
@@ -230,6 +262,15 @@ class TodoApi {
     return _c.query(
       'todo.listLists',
       parse: (json) => asList(json, TodoList.fromJson),
+    );
+  }
+
+  /// 跨清单的未完成待办（首页小组件使用）。
+  Future<ActiveTodos> listActive({int limit = 20, String? listId}) {
+    return _c.query(
+      'todo.listActive',
+      input: {'limit': limit, 'listId': listId},
+      parse: ActiveTodos.fromJson,
     );
   }
 
@@ -374,6 +415,25 @@ class BookmarkApi {
     return _c.mutate('bookmark.remove', input: {'id': id});
   }
 
+  Future<void> update({
+    required int id,
+    required String title,
+    String? description,
+    String? url,
+    String? content,
+  }) {
+    return _c.mutate(
+      'bookmark.update',
+      input: {
+        'id': id,
+        'title': title,
+        if (description != null) 'description': description,
+        if (url != null) 'url': url,
+        if (content != null) 'content': content,
+      },
+    );
+  }
+
   Future<BookmarkState> isBookmarked({
     required String type,
     required String refId,
@@ -463,6 +523,14 @@ class ImageBedApi {
 
   Future<void> rename(int id, String name) {
     return _c.mutate('image_bed.rename', input: {'id': id, 'name': name});
+  }
+
+  Future<void> updateRemark(int id, String remark) {
+    return _c.mutate('image_bed.updateRemark', input: {'id': id, 'remark': remark});
+  }
+
+  Future<void> delete(int id) {
+    return _c.mutate('image_bed.delete', input: {'id': id});
   }
 
   Future<List<BedImage>> list({
@@ -599,6 +667,29 @@ class FileDriveApi {
 
   Future<void> renameFolder(String id, String name) {
     return _c.mutate('file_drive.renameFolder', input: {'id': id, 'name': name});
+  }
+
+  Future<List<DriveFolder>> listAllFolders() {
+    return _c.query(
+      'file_drive.listAllFolders',
+      parse: (json) => asList(json, DriveFolder.fromJson),
+    );
+  }
+
+  Future<void> moveFile(int id, String? folderId) {
+    return _c.mutate('file_drive.moveFile', input: {'id': id, 'folder_id': folderId});
+  }
+
+  Future<void> moveFolder(String id, String? parentId) {
+    return _c.mutate('file_drive.moveFolder', input: {'id': id, 'parent_id': parentId});
+  }
+
+  Future<void> deleteFile(int id) {
+    return _c.mutate('file_drive.deleteFile', input: {'id': id});
+  }
+
+  Future<void> deleteFolder(String id) {
+    return _c.mutate('file_drive.deleteFolder', input: {'id': id});
   }
 
   Future<({String name, String url})> getDownloadUrl(int fileId) {
@@ -779,6 +870,15 @@ class GroupChatApi {
   GroupChatApi(this._c);
   final TrpcClient _c;
 
+  /// 一次性 SSE 票据（避免在 URL 中携带长期 token）。
+  Future<String> createStreamTicket(String groupId) {
+    return _c.mutate(
+      'groupChat.createStreamTicket',
+      input: {'groupId': groupId},
+      parse: (json) => asString(asMap(json)['ticket']),
+    );
+  }
+
   Future<List<ChatMessage>> list({
     required String groupId,
     String? beforeId,
@@ -837,4 +937,11 @@ class SettingApi {
 
 String guessMime(String filename, {String fallback = 'application/octet-stream'}) {
   return lookupMimeType(filename) ?? fallback;
+}
+
+Iterable<List<int>> _chunks(Uint8List bytes, [int size = 64 * 1024]) sync* {
+  for (var start = 0; start < bytes.length; start += size) {
+    final end = start + size > bytes.length ? bytes.length : start + size;
+    yield Uint8List.sublistView(bytes, start, end);
+  }
 }

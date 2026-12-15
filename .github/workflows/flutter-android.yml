@@ -1,0 +1,151 @@
+name: Build Flutter Android APK
+
+on:
+  push:
+    branches:
+      - master
+      - main
+      - group-feature
+    paths:
+      - 'flutter_client/**'
+      - '.github/workflows/flutter-android.yml'
+    tags:
+      - 'v*'
+      - 'android-v*'
+  workflow_dispatch:
+    inputs:
+      build_name:
+        description: '自定义版本号（留空则读取 pubspec.yaml）'
+        type: string
+        required: false
+        default: ''
+      include_universal:
+        description: '同时打包全架构通用 APK（体积较大）'
+        type: boolean
+        default: true
+
+concurrency:
+  group: flutter-android-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build Android Release APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: flutter_client
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+          cache-dependency-path: |
+            flutter_client/android/gradle/wrapper/gradle-wrapper.properties
+            flutter_client/android/**/*.gradle*
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Static analysis
+        run: flutter analyze
+
+      - name: Run unit tests
+        run: flutter test
+
+      - name: Configure release signing (optional)
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "No release keystore secret configured; falling back to debug signing."
+            exit 0
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/release-keystore.jks
+          cat <<EOF > android/key.properties
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyPassword=$ANDROID_KEY_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          storeFile=release-keystore.jks
+          EOF
+          echo "Configured Android release signing."
+
+      - name: Resolve version metadata
+        id: version
+        shell: bash
+        run: |
+          PUB_VERSION=$(grep -E '^version:' pubspec.yaml | head -n 1 | awk '{print $2}' | tr -d '\r')
+          VERSION_NAME="${{ inputs.build_name }}"
+          if [ -z "$VERSION_NAME" ]; then
+            if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+              TAG="${GITHUB_REF_NAME#android-}"
+              VERSION_NAME="${TAG#v}"
+            else
+              VERSION_NAME="${PUB_VERSION%%+*}"
+            fi
+          fi
+          BUILD_NUMBER="${{ github.run_number }}"
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "Building notPad v${VERSION_NAME}+${BUILD_NUMBER}"
+
+      - name: Build Android APKs
+        shell: bash
+        run: |
+          mkdir -p dist-apk
+          VER="${{ steps.version.outputs.name }}+${{ steps.version.outputs.number }}"
+          COMMON_ARGS=(
+            --release
+            --build-name="${{ steps.version.outputs.name }}"
+            --build-number="${{ steps.version.outputs.number }}"
+            --android-skip-build-dependency-validation
+          )
+
+          # 1. 分架构 APK（现代 Android 手机推荐安装 arm64-v8a，体积更小）
+          flutter build apk "${COMMON_ARGS[@]}" --split-per-abi
+          for f in build/app/outputs/flutter-apk/app-*-release.apk; do
+            abi=$(basename "$f" | sed -E 's/^app-(.*)-release\.apk$/\1/')
+            cp "$f" "dist-apk/notPad-v${VER}-${abi}.apk"
+          done
+
+          # 2. 全架构通用 APK（手动触发时可关闭，push/tag 默认一并产出）
+          if [ "${{ inputs.include_universal }}" != "false" ]; then
+            flutter build apk "${COMMON_ARGS[@]}"
+            cp build/app/outputs/flutter-apk/app-release.apk "dist-apk/notPad-v${VER}-universal.apk"
+          fi
+
+          (cd dist-apk && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh dist-apk
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: notPad-android-v${{ steps.version.outputs.name }}+${{ steps.version.outputs.number }}
+          path: flutter_client/dist-apk/*
+          retention-days: 30
+
+      - name: Publish GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: flutter_client/dist-apk/*
+          generate_release_notes: true
